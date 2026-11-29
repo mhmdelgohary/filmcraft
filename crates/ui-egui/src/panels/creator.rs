@@ -20,6 +20,7 @@ const PROVIDER_ID: &str = "creator.provider";
 const MODEL_ID: &str = "creator.model";
 const KEY_ID: &str = "creator.apikey";
 const CORRECTIONS_ID: &str = "creator.corrections";
+const ASSISTANT_ID: &str = "creator.assistant_request";
 const REVIEW_ID: &str = "creator.review";
 const DEFAULT_CORRECTIONS: &str = "شايمة=شيماء\nشعمة=شيماء\nالتوليب=التوليد\nالتوليق=التوليد\nدونتهم=دونهم";
 
@@ -34,6 +35,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let key_id = egui::Id::unique(KEY_ID);
     let corrections_id = egui::Id::unique(CORRECTIONS_ID);
     let mut corrections = ui.data(|d| d.get_temp::<String>(corrections_id).unwrap_or_else(|| DEFAULT_CORRECTIONS.into()));
+    let assistant_id = egui::Id::unique(ASSISTANT_ID);
+    let mut assistant_request = ui.data(|d| d.get_temp::<String>(assistant_id).unwrap_or_default());
     let review_id = egui::Id::unique(REVIEW_ID);
     let mut review = ui.data(|d| d.get_temp::<String>(review_id).unwrap_or_default());
 
@@ -54,6 +57,29 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             });
         });
         ui.add_space(10.0);
+
+        ui.collapsing("المساعد الذكي (محلي 100%)", |ui| {
+            ui.label(RichText::new("اكتب طلبك بالعربي — هيُحوَّل لخطة أوامر قابلة للمعاينة").color(t.text_dim).small());
+            ui.add(egui::TextEdit::singleline(&mut assistant_request).desired_width(f32::INFINITY).hint_text("مثال: شيل السكتات واعمل كابشن عربي"));
+            ui.horizontal(|ui| {
+                let r = ui.button("معاينة الخطة");
+                app.auto.add_response("creator.previewPlan", &r, "معاينة الخطة");
+                if r.clicked() {
+                    match app.session.execute("assistant.preview", json!({"request": assistant_request.clone()})) {
+                        Ok(plan) => set_status(ui, status_id, plan["summary"].as_str().unwrap_or("خطة جاهزة")),
+                        Err(e) => set_status(ui, status_id, &e.to_string()),
+                    }
+                }
+                let r = ui.button("تنفيذ");
+                app.auto.add_response("creator.executePlan", &r, "تنفيذ خطة المساعد");
+                if r.clicked() {
+                    match app.session.execute("assistant.execute", json!({"request": assistant_request.clone()})) {
+                        Ok(result) => set_status(ui, status_id, result["summary"].as_str().unwrap_or("تم التنفيذ")),
+                        Err(e) => set_status(ui, status_id, &e.to_string()),
+                    }
+                }
+            });
+        });
 
         // Local or cloud recognition decides what the first card actually runs.
         ui.horizontal(|ui| {
@@ -369,6 +395,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         });
 
         ui.data_mut(|d| {
+            d.insert_temp(assistant_id, assistant_request);
             d.insert_temp(review_id, review);
             d.insert_temp(corrections_id, corrections);
             d.insert_temp(provider_id, provider);

@@ -179,3 +179,16 @@ fn creator_zoom_motion_is_one_undo_step() {
     s.execute("edit.undo", json!({})).unwrap();
     assert_eq!(effect_count(&s), before, "the zoom keyframes must undo together");
 }
+
+#[test]
+fn assistant_previews_executes_and_refuses_unknown_requests() {
+    let mut s = demo();
+    let plan = s.execute("assistant.preview", json!({"request": "شيل السكتات واعمل كابشن عربي"})).unwrap();
+    assert_eq!(plan["supported"], true, "{plan}");
+    assert!(plan["steps"].as_array().unwrap().len() >= 2, "{plan}");
+    let unknown = s.execute("assistant.preview", json!({"request": "ارسم لي قطة"})).unwrap();
+    assert_eq!(unknown["supported"], false, "unknown requests must not claim success");
+    let done = s.execute("assistant.execute", json!({"request": "نظم المشروع"})).unwrap();
+    assert_eq!(done["supported"], true, "{done}");
+    assert!(done["executed"].as_array().unwrap().len() >= 1);
+}
