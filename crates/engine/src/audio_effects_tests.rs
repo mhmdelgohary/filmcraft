@@ -183,6 +183,12 @@ fn creator_zoom_motion_is_one_undo_step() {
 #[test]
 fn assistant_previews_executes_and_refuses_unknown_requests() {
     let mut s = demo();
+    let ctx = s.execute("assistant.context", json!({})).unwrap();
+    assert!(ctx["clips"].as_array().unwrap().len() > 2, "context must see the timeline: {ctx}");
+    assert!(ctx["sequence"].as_u64().is_some());
+    let models = s.execute("assistant.models", json!({})).unwrap();
+    assert_eq!(models["default"], "filmcraft-local-rules");
+    assert_eq!(models["models"][0]["installed"], true);
     let plan = s.execute("assistant.preview", json!({"request": "شيل السكتات واعمل كابشن عربي"})).unwrap();
     assert_eq!(plan["supported"], true, "{plan}");
     assert!(plan["steps"].as_array().unwrap().len() >= 2, "{plan}");

@@ -131,8 +131,65 @@ fn plan_json(plan: &Plan) -> Value {
     })
 }
 
-fn context(_: &mut Session, _: &Value) -> Result<Value> {
-    Ok(json!({"ok": true, "commands_are_shared": true}))
+/// What the assistant can actually see: the open project, the active sequence, the current
+/// selection, the playhead and the clips/layers at those times. Read-only — no command runs here.
+fn context(s: &mut Session, _: &Value) -> Result<Value> {
+    let state = &s.state;
+    let active = state.active_sequence;
+    let sequence = active.and_then(|id| s.project.sequence(id));
+    let selection: Vec<u64> = state.selection.iter().map(|c| c.0).collect();
+    let (sequence_id, sequence_name, clips, captions) = if let Some((id, seq)) = active.zip(sequence) {
+        let item_name = s.project.item(id).map(|i| i.name.clone()).unwrap_or_default();
+        let mut all: Vec<Value> = Vec::new();
+        for (kind, tracks) in [("video", &seq.video_tracks), ("audio", &seq.audio_tracks)] {
+            for (index, track) in tracks.iter().enumerate() {
+                for clip in &track.items {
+                    all.push(json!({
+                        "id": clip.id.0,
+                        "item": clip.item.0,
+                        "name": clip.name,
+                        "kind": kind,
+                        "track": index,
+                        "start": clip.start.0,
+                        "duration": clip.duration.0,
+                        "selected": state.selection.contains(&clip.id),
+                    }));
+                }
+            }
+        }
+        let captions: Vec<Value> =
+            seq.caption_tracks.iter().map(|t| json!({"id": t.id.0, "name": t.name, "language": t.language, "captions": t.captions.len()})).collect();
+        (Some(id.0), item_name, all, captions)
+    } else {
+        (None, String::new(), Vec::new(), Vec::new())
+    };
+    Ok(json!({
+        "project": s.path.clone().unwrap_or_default(),
+        "sequence": sequence_id,
+        "sequenceName": sequence_name,
+        "playhead": state.playheads.get(&active.unwrap_or_default()).map(|t| t.0).unwrap_or(0),
+        "selection": selection,
+        "clips": clips,
+        "captionTracks": captions,
+        "transcripts": s.project.transcripts.len(),
+        "model": "filmcraft-local-rules",
+    }))
+}
+
+/// Local model/runtime inventory. Whisper weights are reported from the verified model directory;
+/// the rule engine is always present and needs no download.
+fn models(_: &mut Session, _: &Value) -> Result<Value> {
+    let dir = crate::transcript::models_dir();
+    let installed =
+        |id: &str| dir.as_ref().and_then(|d| filmcraft_speech::models::find(id).map(|m| filmcraft_speech::models::installed(d, m))).unwrap_or(false);
+    Ok(json!({
+        "default": "filmcraft-local-rules",
+        "models": [
+            {"id": "filmcraft-local-rules", "kind": "rules", "installed": true, "download": false},
+            {"id": "whisper-base", "kind": "speech", "installed": installed("whisper-base")},
+            {"id": "whisper-small", "kind": "speech", "installed": installed("whisper-small")},
+        ]
+    }))
 }
 
 fn preview(s: &mut Session, p: &Value) -> Result<Value> {
@@ -160,6 +217,7 @@ fn execute(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("assistant.context", "Inspect Project Context", "{}", context),
+        spec("assistant.models", "List Local Models", "{}", models),
         spec("assistant.preview", "Preview AI Plan", r#"{"request":str}"#, preview),
         spec("assistant.execute", "Execute AI Request", r#"{"request":str}"#, execute),
     ]
