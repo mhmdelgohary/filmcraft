@@ -166,6 +166,18 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             "creator.podcastStudio",
             json!({"language": "ar", "model": "whisper-small"}),
         );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.projectTidy",
+            Color32::from_rgb(100, 120, 145),
+            Icon::Trash,
+            "تنظيم المشروع",
+            "يشيل المسارات الفاضية وتراكب الكابشن الفاضية — من غير حذف أي ميديا",
+            "creator.projectTidy",
+            json!({}),
+        );
 
         ui.add_space(8.0);
         let status = ui.data(|d| d.get_temp::<String>(status_id).unwrap_or_default());
@@ -256,6 +268,21 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     }
                 }
             }
+        });
+
+        ui.collapsing("Safe Zones", |ui| {
+            let enabled_id = safe_zones_id();
+            let platform_id = safe_zones_platform_id();
+            let mut enabled = ui.data(|d| d.get_temp::<bool>(enabled_id).unwrap_or(false));
+            let mut platform = ui.data(|d| d.get_temp::<String>(platform_id).unwrap_or_else(|| "youtube".into()));
+            ui.checkbox(&mut enabled, "إظهار المناطق الآمنة في المعاينة");
+            for (value, label) in [("youtube", "YouTube"), ("instagram", "Instagram 4:5"), ("tiktok", "TikTok 9:16")] {
+                ui.selectable_value(&mut platform, value.into(), label);
+            }
+            ui.data_mut(|d| {
+                d.insert_temp(enabled_id, enabled);
+                d.insert_temp(platform_id, platform);
+            });
         });
 
         ui.collapsing("مراجعة كلمات الكابشن", |ui| {
@@ -349,6 +376,42 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             d.insert_temp(key_id, key);
         });
     });
+}
+
+/// Deterministic ids shared with the Program monitor so the checkbox there follows this panel.
+pub fn safe_zones_id() -> egui::Id {
+    egui::Id::NULL.with("creator.safe_zones")
+}
+
+pub fn safe_zones_platform_id() -> egui::Id {
+    egui::Id::NULL.with("creator.safe_zones.platform")
+}
+
+/// Draw the selected platform's safe area on top of the Program picture.
+pub fn safe_zone_overlay(ui: &mut egui::Ui, pic: Rect) {
+    if !ui.data(|d| d.get_temp::<bool>(safe_zones_id()).unwrap_or(false)) {
+        return;
+    }
+    let platform = ui.data(|d| d.get_temp::<String>(safe_zones_platform_id()).unwrap_or_else(|| "youtube".into()));
+    let colour = egui::Color32::from_rgba_premultiplied(255, 255, 255, 190);
+    let frame = |aspect: f32| {
+        let current = pic.width() / pic.height().max(1.0);
+        if current > aspect {
+            let w = pic.height() * aspect;
+            Rect::from_center_size(pic.center(), vec2(w, pic.height()))
+        } else {
+            let h = pic.width() / aspect;
+            Rect::from_center_size(pic.center(), vec2(pic.width(), h))
+        }
+    };
+    let (rect, label) = match platform.as_str() {
+        "instagram" => (frame(4.0 / 5.0), "Instagram 4:5"),
+        "tiktok" => (frame(9.0 / 16.0), "TikTok 9:16"),
+        _ => (pic.shrink2(vec2(pic.width() * 0.1, pic.height() * 0.1)), "YouTube · 10%"),
+    };
+    ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(2.0, colour), egui::StrokeKind::Middle);
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    ui.painter().text(rect.min + vec2(6.0, 4.0), egui::Align2::LEFT_TOP, label, font, colour);
 }
 
 fn set_status(ui: &mut egui::Ui, id: egui::Id, message: &str) {

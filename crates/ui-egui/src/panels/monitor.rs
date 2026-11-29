@@ -417,6 +417,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, which: Which)
     }
     if show_picture {
         monitor_view::guides(app, ui, which, video_area, pic, frame_size);
+        if which == Which::Program {
+            crate::panels::creator::safe_zone_overlay(ui, pic);
+        }
     }
     ui.set_clip_rect(saved_clip);
     if let Some((top, left)) = ruler_rects {

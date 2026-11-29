@@ -235,6 +235,31 @@ fn podcast_studio(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(summary)
 }
 
+/// Remove empty tracks and empty caption tracks from every sequence. Deliberately conservative:
+/// it never deletes media, clips or markers — only containers with nothing in them. One undo step.
+fn project_tidy(s: &mut Session, _: &Value) -> Result<Value> {
+    let removed = s.edit("Project Tidy", |pr, _| {
+        let sequences: Vec<_> = pr.sequences().map(|item| item.id).collect();
+        let mut tracks = 0usize;
+        let mut caption_tracks = 0usize;
+        for id in sequences {
+            let Some(seq) = pr.sequence_mut(id) else { continue };
+            for tracks_mut in [&mut seq.video_tracks, &mut seq.audio_tracks] {
+                if tracks_mut.len() > 1 {
+                    let before = tracks_mut.len();
+                    tracks_mut.retain(|t| !t.items.is_empty());
+                    tracks += before - tracks_mut.len();
+                }
+            }
+            let before = seq.caption_tracks.len();
+            seq.caption_tracks.retain(|t| !t.captions.is_empty());
+            caption_tracks += before - seq.caption_tracks.len();
+        }
+        Ok(json!({"tracks": tracks, "caption_tracks": caption_tracks}))
+    })?;
+    Ok(removed)
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
@@ -245,5 +270,6 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("captions.alignWords", "Align Ready Captions to Words", r#"{"item":id?,"track":id|"C1"?}"#, has_seq, align_caption_words),
         spec("creator.zoomMotion", "Creator Zoom Motion", r#"{"clips":[id]?,"amount":100..300=115,"reverse":bool?}"#, has_seq, zoom_motion),
         spec("creator.podcastStudio", "Podcast Studio", r#"{"language":"ar"?,"model":"whisper-small"?}"#, has_seq, podcast_studio),
+        spec("creator.projectTidy", "Project Tidy", "{}", always, project_tidy),
     ]
 }
