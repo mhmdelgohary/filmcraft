@@ -274,6 +274,24 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
                     }
                 });
                 ui.add_space(6.0);
+                let r = ui.button("استخراج كل الكلمات للتصحيح");
+                app.auto.add_response("creator.extractAllWords", &r, "استخراج كل الكلمات للتصحيح");
+                if r.clicked() {
+                    let mut added = 0usize;
+                    for entry in words {
+                        let word = entry["word"].as_str().unwrap_or_default();
+                        if word.is_empty() {
+                            continue;
+                        }
+                        let exists = corrections.lines().any(|line| line.split_once('=').is_some_and(|(from, _)| from.trim() == word));
+                        if !exists {
+                            corrections.push_str(&format!("\n{word}="));
+                            added += 1;
+                        }
+                    }
+                    set_status(ui, status_id, &format!("أُضيفت {added} كلمة — اكتب الصح بعد علامة ="));
+                }
+                ui.add_space(6.0);
                 ui.label(RichText::new("اقتراحات معروفة").color(t.text).strong());
                 for (wrong, right) in [("شايمة", "شيماء"), ("شعمة", "شيماء"), ("التوليب", "التوليد"), ("التوليق", "التوليد")]
                 {
