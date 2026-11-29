@@ -199,6 +199,42 @@ fn zoom_motion(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"clips": count, "amount": amount, "reverse": reverse}))
 }
 
+/// The podcast one-click flow: transcribe → remove pauses → create captions → polish the audio.
+/// Existing commands inside one undo group, so the whole result reverts in a single Ctrl+Z.
+fn podcast_studio(s: &mut Session, p: &Value) -> Result<Value> {
+    let (items, audio_clips) = {
+        let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
+        let items: Vec<u64> = seq
+            .audio_tracks
+            .iter()
+            .flat_map(|t| t.items.iter().filter(|c| c.enabled))
+            .map(|c| c.item.0)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let clips: Vec<u64> = seq.audio_tracks.iter().flat_map(|t| t.items.iter().filter(|c| c.enabled)).map(|c| c.id.0).collect();
+        (items, clips)
+    };
+    if items.is_empty() {
+        return Err(EngineError::Other("the sequence has no enabled audio clips".into()));
+    }
+    let language = str_p(p, "language").unwrap_or("ar").to_string();
+    let model = str_p(p, "model").unwrap_or("whisper-small").to_string();
+    let summary = s.edit_group("Podcast Studio", |session| {
+        let generated = session.execute("transcript.generate", json!({"items": items, "language": language, "model": model}))?;
+        let pauses = session.execute("transcript.removePauses", json!({"minSeconds": 0.6, "keepSeconds": 0.15}))?;
+        let captions = session.execute("transcript.createCaptions", json!({"maxChars": 32, "lines": 2}))?;
+        let polish = session.execute("effects.voicePolish", json!({"clips": audio_clips}))?;
+        Ok(json!({
+            "transcribed": generated["items"].as_array().map(|a| a.len()).unwrap_or(0),
+            "pauses_removed": pauses["removed"],
+            "captions": captions["captions"],
+            "audio_effects": polish["applied"],
+        }))
+    })?;
+    Ok(summary)
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
@@ -208,5 +244,6 @@ pub fn commands() -> Vec<CommandSpec> {
         query_spec("captions.listWords", "List Caption Words", "{}", list_caption_words),
         spec("captions.alignWords", "Align Ready Captions to Words", r#"{"item":id?,"track":id|"C1"?}"#, has_seq, align_caption_words),
         spec("creator.zoomMotion", "Creator Zoom Motion", r#"{"clips":[id]?,"amount":100..300=115,"reverse":bool?}"#, has_seq, zoom_motion),
+        spec("creator.podcastStudio", "Podcast Studio", r#"{"language":"ar"?,"model":"whisper-small"?}"#, has_seq, podcast_studio),
     ]
 }

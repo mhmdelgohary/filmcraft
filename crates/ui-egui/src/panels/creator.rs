@@ -154,6 +154,18 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             "creator.zoomMotion",
             json!({"amount": 115.0}),
         );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.podcastStudio",
+            Color32::from_rgb(200, 120, 40),
+            Icon::Mic,
+            "Podcast Studio",
+            "ضغطة واحدة: استخراج + حذف سكتات + كابشن + تحسين صوت",
+            "creator.podcastStudio",
+            json!({"language": "ar", "model": "whisper-small"}),
+        );
 
         ui.add_space(8.0);
         let status = ui.data(|d| d.get_temp::<String>(status_id).unwrap_or_default());
