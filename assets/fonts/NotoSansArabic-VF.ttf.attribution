@@ -1,0 +1,8 @@
+asset:        NotoSansArabic-VF.ttf
+title:        Noto Sans Arabic (variable width/weight, Arabic face of the text engine)
+author:       The Noto Project Authors (Google Fonts)
+source:       https://github.com/google/fonts/tree/main/ofl/notosansarabic
+license:      OFL-1.1
+license-file: assets/fonts/OFL-NotoSansArabic.txt
+added:        2026-11-29 by AI agent for the FilmCraft AI Studio fork
+notes:        Unmodified variable TTF, bundled via include_bytes! in crates/text/src/fonts.rs. Used as the Arabic fallback for captions, titles and graphics text so burned-in output is identical on every machine, including headless exports with no system Arabic font.

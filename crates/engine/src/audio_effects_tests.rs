@@ -127,3 +127,55 @@ fn audio_effect_on_video_clip_applies_to_linked_audio() {
     assert_eq!(a.effects.last().unwrap().effect, "parametric_eq");
     assert!(v.effects.iter().all(|e| e.effect != "parametric_eq"), "EQ stays off the picture clip");
 }
+
+#[test]
+fn voice_polish_is_a_single_undo_step() {
+    let mut s = demo();
+    let clip = a1_clip(&s);
+    let before = s.active_sequence().unwrap().find_item(ClipId(clip)).unwrap().1.effects.len();
+    let r = s.execute("effects.voicePolish", json!({"clips": [clip]})).unwrap();
+    assert_eq!(r["applied"], 4, "{r}");
+    let after = s.active_sequence().unwrap().find_item(ClipId(clip)).unwrap().1.effects.len();
+    assert_eq!(after, before + 4);
+    s.execute("edit.undo", json!({})).unwrap();
+    let undone = s.active_sequence().unwrap().find_item(ClipId(clip)).unwrap().1.effects.len();
+    assert_eq!(undone, before, "the four effects must undo together");
+}
+
+#[test]
+fn caption_corrections_are_one_undo_step() {
+    let mut s = demo();
+    s.execute("captions.add", json!({"text": "شايمة حسين", "seconds": 1.0, "durationSeconds": 2.0})).unwrap();
+    let r = s.execute("captions.applyCorrections", json!({"pairs": [{"from": "شايمة", "to": "شيماء"}]})).unwrap();
+    assert_eq!(r["replaced"], 1, "{r}");
+    assert_eq!(s.active_sequence().unwrap().caption_tracks[0].captions[0].text, "شيماء حسين");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(s.active_sequence().unwrap().caption_tracks[0].captions[0].text, "شايمة حسين");
+}
+
+#[test]
+fn ready_captions_can_be_listed_and_aligned_to_words() {
+    let mut s = demo();
+    s.execute("captions.add", json!({"text": "مرحبا بالعالم", "seconds": 1.0, "durationSeconds": 2.0})).unwrap();
+    let listed = s.execute("captions.listWords", json!({})).unwrap();
+    assert!(listed.as_array().unwrap().len() >= 2, "{listed}");
+    let r = s.execute("captions.alignWords", json!({})).unwrap();
+    assert_eq!(r["words"], 2, "{r}");
+    let transcript = s.project.transcripts.values().next().expect("aligned transcript");
+    assert_eq!(transcript.words.len(), 2);
+    assert!(transcript.words[0].start < transcript.words[1].start, "words must be in time order");
+    assert_eq!(transcript.source, "caption-align");
+}
+
+#[test]
+fn creator_zoom_motion_is_one_undo_step() {
+    let mut s = demo();
+    let clip = s.active_sequence().unwrap().video_tracks[0].items[0].id;
+    let effect_count = |session: &Session| session.active_sequence().unwrap().find_item(clip).unwrap().1.effects.len();
+    let before = effect_count(&s);
+    let r = s.execute("creator.zoomMotion", json!({"clips": [clip.0]})).unwrap();
+    assert_eq!(r["clips"], 1, "{r}");
+    assert!(effect_count(&s) > before, "the zoom must add an effect");
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(effect_count(&s), before, "the zoom keyframes must undo together");
+}

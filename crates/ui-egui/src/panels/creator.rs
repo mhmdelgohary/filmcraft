@@ -1,0 +1,428 @@
+//! Creator panel («المخرج»): one entry point for the creator tools, built on the existing engine
+//! commands. Nothing here invents a second command engine: every action dispatches through
+//! `FilmcraftApp::session.execute`, the same path the menus, CLI, control channel and MCP use.
+//!
+//! The coloured icon of each card is the button. A result line under the cards stays visible long
+//! enough to read it (the global status bar fades quickly), and the Deepgram key is stored in the
+//! OS secure store through `transcript.setDeepgramKey` — never in this file or the project.
+//!
+//! Automation ids: `creator.generate`, `creator.removePauses`, `creator.createCaptions`,
+//! `creator.exportSrt`, `creator.saveDeepgramKey`, `creator.downloadSmall`.
+
+use egui::{Color32, Rect, RichText, vec2};
+use serde_json::json;
+
+use crate::FilmcraftApp;
+use crate::icons::{self, Icon};
+
+const STATUS_ID: &str = "creator.status";
+const PROVIDER_ID: &str = "creator.provider";
+const MODEL_ID: &str = "creator.model";
+const KEY_ID: &str = "creator.apikey";
+const CORRECTIONS_ID: &str = "creator.corrections";
+const REVIEW_ID: &str = "creator.review";
+const DEFAULT_CORRECTIONS: &str = "شايمة=شيماء\nشعمة=شيماء\nالتوليب=التوليد\nالتوليق=التوليد\nدونتهم=دونهم";
+
+pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
+    let t = app.tokens;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 8.0))));
+    let ui = &mut child;
+
+    let status_id = egui::Id::unique(STATUS_ID);
+    let provider_id = egui::Id::unique(PROVIDER_ID);
+    let model_id = egui::Id::unique(MODEL_ID);
+    let key_id = egui::Id::unique(KEY_ID);
+    let corrections_id = egui::Id::unique(CORRECTIONS_ID);
+    let mut corrections = ui.data(|d| d.get_temp::<String>(corrections_id).unwrap_or_else(|| DEFAULT_CORRECTIONS.into()));
+    let review_id = egui::Id::unique(REVIEW_ID);
+    let mut review = ui.data(|d| d.get_temp::<String>(review_id).unwrap_or_default());
+
+    let mut provider = ui.data(|d| d.get_temp::<String>(provider_id).unwrap_or_else(|| "local".into()));
+    let mut model = ui.data(|d| d.get_temp::<String>(model_id).unwrap_or_else(|| "whisper-small".into()));
+    let mut key = ui.data(|d| d.get_temp::<String>(key_id).unwrap_or_default());
+
+    egui::ScrollArea::vertical().id_salt("creator-scroll").auto_shrink([false, false]).show(ui, |ui| {
+        egui::Frame::new().fill(t.accent).corner_radius(10.0).inner_margin(14.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (_, icon_rect) = ui.allocate_space(vec2(26.0, 26.0));
+                icons::paint(ui.painter(), icon_rect, Icon::Sparkle, Color32::WHITE);
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("المخرج").size(21.0).strong().color(Color32::WHITE));
+                    ui.label(RichText::new("كل أدواتك في مكان واحد — اضغط على الأيقونة").color(Color32::WHITE));
+                });
+            });
+        });
+        ui.add_space(10.0);
+
+        // Local or cloud recognition decides what the first card actually runs.
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut provider, "local".into(), "محلي");
+            ui.selectable_value(&mut provider, "deepgram".into(), "Deepgram");
+        });
+        ui.add_space(8.0);
+
+        let (cmd, params) = if provider == "deepgram" {
+            ("transcript.deepgram", json!({"language": "ar", "model": "nova-2"}))
+        } else {
+            ("transcript.generate", json!({"language": "ar", "model": model.clone()}))
+        };
+        ui.label(RichText::new("١ · النص والكابشن").color(t.accent).strong());
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.generate",
+            Color32::from_rgb(38, 110, 214),
+            Icon::Captions,
+            "استخراج الكابشن (عربي)",
+            "Whisper محلي أو Deepgram — حسب الاختيار",
+            cmd,
+            params,
+        );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.removePauses",
+            Color32::from_rgb(190, 64, 76),
+            Icon::Razor,
+            "حذف السكتات",
+            "يشيل الصمت الزايدة ويحتفظ بنفس القدر حول الكلام",
+            "transcript.removePauses",
+            json!({"minSeconds": 0.8, "keepSeconds": 0.15}),
+        );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.createCaptions",
+            Color32::from_rgb(122, 78, 196),
+            Icon::Type,
+            "إنشاء كابشن",
+            "يحوّل الكلمات المستخرجة إلى تراكب كابشن على التايم لاين",
+            "transcript.createCaptions",
+            json!({"maxChars": 32, "lines": 2}),
+        );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.exportSrt",
+            Color32::from_rgb(40, 150, 110),
+            Icon::Export,
+            "تصدير SRT",
+            "نص عربي بترتيب صحيح — لا نستخدم CEA-608 للعربية",
+            "__export_srt__",
+            json!({}),
+        );
+        ui.add_space(4.0);
+        ui.label(RichText::new("٢ · الصوت والحركة").color(t.accent).strong());
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.voicePolish",
+            Color32::from_rgb(20, 150, 150),
+            Icon::Fx,
+            "تحسين الصوت",
+            "اختر مقطع صوتي في التايم لاين — تنظيف وتحسين بضغطة",
+            "effects.voicePolish",
+            json!({}),
+        );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.alignWords",
+            Color32::from_rgb(214, 150, 40),
+            Icon::Stopwatch,
+            "محاذاة كابشن جاهز",
+            "حوّل SRT المستورد إلى توقيت لكل كلمة",
+            "captions.alignWords",
+            json!({}),
+        );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.zoomMotion",
+            Color32::from_rgb(180, 90, 190),
+            Icon::Zoom,
+            "حركة الزووم",
+            "اختر مقطعًا: تكبير تدريجي 100% ← 115% في خطوة تراجع واحدة",
+            "creator.zoomMotion",
+            json!({"amount": 115.0}),
+        );
+
+        ui.add_space(8.0);
+        let status = ui.data(|d| d.get_temp::<String>(status_id).unwrap_or_default());
+        if !status.is_empty() {
+            ui.label(RichText::new(status).color(t.accent).small());
+        }
+
+        ui.add_space(10.0);
+        ui.collapsing("إعدادات النموذج والسحابة", |ui| {
+            ui.label(RichText::new("نموذج محلي").color(t.text).strong());
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut model, "whisper-base".into(), "base · 290 MB · أسرع");
+                ui.selectable_value(&mut model, "whisper-small".into(), "small · 967 MB · أدق");
+            });
+            let r = ui.button("تنزيل النموذج المختار");
+            app.auto.add_response("creator.downloadSmall", &r, "تنزيل النموذج المختار");
+            if r.clicked() {
+                match app.session.execute("transcript.downloadModel", json!({"model": model.clone()})) {
+                    Ok(_) => set_status(ui, status_id, &format!("تم تنزيل {model}")),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new("Deepgram — اختياري، لا يُرسل شيء بدون مفتاحك وموافقتك").color(t.text).strong());
+            ui.label(RichText::new("مفتاح API (يُحفظ في مخزن بيانات النظام)").color(t.text_dim).small());
+            ui.add(egui::TextEdit::singleline(&mut key).password(true).desired_width(f32::INFINITY).hint_text("الصق المفتاح هنا"));
+            let r = ui.button("حفظ المفتاح");
+            app.auto.add_response("creator.saveDeepgramKey", &r, "حفظ المفتاح");
+            if r.clicked() {
+                match app.session.execute("transcript.setDeepgramKey", json!({"apiKey": key.clone()})) {
+                    Ok(_) => {
+                        key.clear();
+                        set_status(ui, status_id, "تم حفظ المفتاح في مخزن بيانات النظام");
+                    }
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+            if let Ok(r) = app.session.execute("transcript.deepgramKeyStatus", json!({}))
+                && r["stored"].as_bool() == Some(true)
+            {
+                ui.label(RichText::new("✅ مفتاح محفوظ").color(Color32::from_rgb(40, 150, 110)).small());
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.collapsing("ستايلات الكابشن (28)", |ui| {
+            ui.label(RichText::new("اضغط ستايل لتطبيقه على مسار الكابشن C1").color(t.text_dim).small());
+            ui.horizontal_wrapped(|ui| {
+                for (name, params) in caption_styles() {
+                    let r = ui.button(&name);
+                    app.auto.add_response(&format!("creator.style.{}", name), &r, &name);
+                    if r.clicked() {
+                        match app.session.execute("captions.setStyle", params) {
+                            Ok(_) => set_status(ui, status_id, &format!("تم تطبيق: {name}")),
+                            Err(e) => set_status(ui, status_id, &e.to_string()),
+                        }
+                    }
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+        ui.collapsing("مؤثرات صوتية جاهزة", |ui| {
+            ui.label(RichText::new("اختر مقطع صوتي أولًا").color(t.text_dim).small());
+            for (preset, label) in [("podcast", "بودكاست"), ("clean", "تنظيف"), ("warm", "دافئ"), ("radio", "راديو")] {
+                let r = ui.button(label);
+                app.auto.add_response(&format!("creator.fx.{preset}"), &r, label);
+                if r.clicked() {
+                    match app.session.execute("effects.audioFxPreset", json!({"preset": preset})) {
+                        Ok(_) => set_status(ui, status_id, &format!("تم تطبيق: {label}")),
+                        Err(e) => set_status(ui, status_id, &e.to_string()),
+                    }
+                }
+            }
+        });
+
+        ui.add_space(6.0);
+        ui.add_space(6.0);
+        ui.collapsing("السرعة (Time Flow)", |ui| {
+            ui.label(RichText::new("اختر مقطعًا على التايم لاين ثم اضغط السرعة").color(t.text_dim).small());
+            for (speed, label) in [(50.0, "0.5× بطيء"), (100.0, "1× عادي"), (150.0, "1.5×"), (200.0, "2× سريع")] {
+                let r = ui.button(label);
+                app.auto.add_response(&format!("creator.speed.{speed}"), &r, label);
+                if r.clicked() {
+                    match app.session.execute("clip.speedDuration", json!({"speed": speed})) {
+                        Ok(_) => set_status(ui, status_id, &format!("تم تطبيق {label}")),
+                        Err(e) => set_status(ui, status_id, &e.to_string()),
+                    }
+                }
+            }
+        });
+
+        ui.collapsing("مراجعة كلمات الكابشن", |ui| {
+            ui.label(RichText::new("اقرأ كل الكابشنات، راجع الكلمات، واضغط على كلمة لإضافتها للتصحيح").color(t.text_dim).small());
+            let r = ui.button("اقرأ الكابشن");
+            app.auto.add_response("creator.readCaptions", &r, "اقرأ الكابشن");
+            if r.clicked() {
+                match app.session.execute("captions.listWords", json!({})) {
+                    Ok(value) => {
+                        review = value.to_string();
+                        set_status(ui, status_id, "تمت قراءة الكابشن");
+                    }
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&review)
+                && let Some(words) = value.as_array()
+            {
+                ui.horizontal_wrapped(|ui| {
+                    for entry in words {
+                        let word = entry["word"].as_str().unwrap_or_default();
+                        let count = entry["count"].as_u64().unwrap_or(0);
+                        let r = ui.button(format!("{word} ×{count}"));
+                        app.auto.add_response(&format!("creator.word.{word}"), &r, word);
+                        if r.clicked() && !word.is_empty() {
+                            corrections.push_str(&format!("\n{word}="));
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("اقتراحات معروفة").color(t.text).strong());
+                for (wrong, right) in [("شايمة", "شيماء"), ("شعمة", "شيماء"), ("التوليب", "التوليد"), ("التوليق", "التوليد")]
+                {
+                    if words.iter().any(|e| e["word"].as_str() == Some(wrong)) {
+                        let r = ui.button(format!("{wrong} → {right}"));
+                        app.auto.add_response(&format!("creator.suggest.{wrong}"), &r, right);
+                        if r.clicked() {
+                            let pair = format!("{wrong}={right}");
+                            if !corrections.contains(&pair) {
+                                corrections.push_str(&format!("\n{pair}"));
+                            }
+                            set_status(ui, status_id, &format!("أُضيف: {pair}"));
+                        }
+                    }
+                }
+            }
+        });
+
+        ui.collapsing("تصحيح الكلمات", |ui| {
+            ui.label(RichText::new("سطر لكل كلمة: الخطأ=الصحيح — يُطبَّق على كل الكابشنات في خطوة تراجع واحدة").color(t.text_dim).small());
+            ui.add(egui::TextEdit::multiline(&mut corrections).desired_width(f32::INFINITY).desired_rows(5).hint_text("شايمة=شيماء"));
+            let r = ui.button("تطبيق على الكابشن");
+            app.auto.add_response("creator.applyCorrections", &r, "تطبيق على الكابشن");
+            if r.clicked() {
+                let pairs: Vec<serde_json::Value> = corrections
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .filter(|(from, to)| !from.trim().is_empty() && !to.trim().is_empty())
+                    .map(|(from, to)| json!({"from": from.trim(), "to": to.trim()}))
+                    .collect();
+                match app.session.execute("captions.applyCorrections", json!({"pairs": pairs})) {
+                    Ok(result) => set_status(ui, status_id, &format!("تم تصحيح {} كابشن", result["replaced"])),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+        });
+
+        ui.data_mut(|d| {
+            d.insert_temp(review_id, review);
+            d.insert_temp(corrections_id, corrections);
+            d.insert_temp(provider_id, provider);
+            d.insert_temp(model_id, model);
+            d.insert_temp(key_id, key);
+        });
+    });
+}
+
+fn set_status(ui: &mut egui::Ui, id: egui::Id, message: &str) {
+    ui.data_mut(|d| d.insert_temp(id, message.to_string()));
+    ui.ctx().request_repaint();
+}
+
+/// The coloured icon *is* the action button: a tap runs the engine command.
+#[allow(clippy::too_many_arguments)]
+fn icon_button(
+    app: &mut FilmcraftApp,
+    ui: &mut egui::Ui,
+    status_id: egui::Id,
+    id: &str,
+    colour: Color32,
+    icon: Icon,
+    title: &str,
+    hint: &str,
+    cmd: &str,
+    params: serde_json::Value,
+) {
+    ui.group(|ui| {
+        ui.horizontal_top(|ui| {
+            // A real egui button: coloured square, rounded corners and hover feedback, so it
+            // reads and behaves as a button instead of a flat drawing.
+            let button = ui.add_sized([36.0, 36.0], egui::Button::new("").corner_radius(10.0).fill(colour)).on_hover_text(hint);
+            icons::paint(ui.painter(), button.rect.shrink(8.0), icon, Color32::WHITE);
+            app.auto.add_response(id, &button, title);
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).color(app.tokens.text).strong());
+                ui.label(RichText::new(hint).color(app.tokens.text_dim).small());
+            });
+            if button.clicked() {
+                let outcome = if cmd == "__export_srt__" {
+                    match crate::panels::caption_export::open(app, ui.ctx(), &json!({"format": "srt"})) {
+                        Ok(_) => "اختر مكان حفظ ملف SRT".to_string(),
+                        Err(e) => e,
+                    }
+                } else {
+                    match app.session.execute(cmd, params) {
+                        Ok(result) => format!("تم: {title} — {}", short_result(&result)),
+                        Err(e) => friendly_error(cmd, &e.to_string()),
+                    }
+                };
+                set_status(ui, status_id, &outcome);
+                app.ui.status = outcome;
+            }
+        });
+    });
+    ui.add_space(6.0);
+}
+
+/// 28 Arabic-safe caption presets built from the bundled fonts and a few readable colour schemes.
+/// All use `captions.setStyle`, the same command the Properties panel uses — no parallel styling path.
+fn caption_styles() -> Vec<(String, serde_json::Value)> {
+    let fonts = [("Tajawal", "تجوال"), ("Cairo", "كايرو"), ("Noto Sans Arabic", "نوتو عربي")];
+    let colours = [("#ffffffff", "أبيض"), ("#ffffd5ff", "أصفر"), ("#4fd1ffff", "سماوي"), ("#ff69b4ff", "وردي")];
+    let mut out = Vec::new();
+    for (font, font_label) in fonts {
+        for (colour, colour_label) in colours {
+            for background in [true, false] {
+                let name = format!("{font_label} · {colour_label} · {}", if background { "خلفية" } else { "بدون" });
+                let params = json!({
+                    "track": "C1",
+                    "font": font,
+                    "fontStyle": "Bold",
+                    "size": 54.0,
+                    "color": colour,
+                    "background": background,
+                    "backgroundColor": "#000000bf",
+                    "align": "center",
+                    "anchor": "bottom",
+                    "outline": 2.0,
+                    "lineSpacing": 1.25
+                });
+                out.push((name, params));
+            }
+        }
+    }
+    out.truncate(28);
+    out
+}
+
+/// Engine errors are English; translate the common ones the Creator cards can hit.
+fn friendly_error(cmd: &str, error: &str) -> String {
+    if error.contains("no transcript") || cmd == "transcript.removePauses" && error.contains("not available") {
+        "اعمل «استخراج الكابشن» الأول قبل حذف السكتات".into()
+    } else if error.contains("nothing to transcribe") {
+        "الصق مقطعًا في التايم لاين أو اختر ملفًا أولًا".into()
+    } else if error.contains("select clips") || error.contains("no clips selected") {
+        "اختر مقطعًا على التايم لاين أولًا".into()
+    } else if error.contains("no caption track") {
+        "اعمل «إنشاء كابشن» أولًا".into()
+    } else {
+        format!("خطأ: {error}")
+    }
+}
+
+fn short_result(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Array(items) => format!("{} عنصر", items.len()),
+        serde_json::Value::Object(map) if map.contains_key("words") => format!("{} كلمة", map["words"]),
+        serde_json::Value::Null => "تم".into(),
+        other => other.to_string().chars().take(80).collect(),
+    }
+}

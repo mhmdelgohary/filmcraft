@@ -431,9 +431,27 @@ pub fn install(ctx: &egui::Context, t: &Tokens) {
     // glyph forms; Chinese faces still cover the hanzi Japanese fonts lack
     add_craft_fonts(&mut fonts);
     crate::cjk::install(&mut fonts);
+    add_arabic_fonts(&mut fonts);
     crate::rtl::install(&mut fonts);
     craft_ui::fonts::load(ctx, fonts);
     apply_visuals(ctx, t);
+}
+
+/// Append the bundled modern Arabic faces as the last fallbacks, so Arabic labels in the UI use the
+/// same fonts as burned-in captions on any machine. System faces found by `rtl::install` come after
+/// these, so a font installed locally cannot change the look of the interface on another computer.
+fn add_arabic_fonts(fonts: &mut FontDefinitions) {
+    for (name, bytes) in [
+        ("cairo", filmcraft_text::fonts::CAIRO_VF as &'static [u8]),
+        ("tajawal", filmcraft_text::fonts::TAJAWAL_REGULAR as &'static [u8]),
+        ("tajawal-bold", filmcraft_text::fonts::TAJAWAL_BOLD as &'static [u8]),
+        ("noto-arabic", filmcraft_text::fonts::NOTO_SANS_ARABIC as &'static [u8]),
+    ] {
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
+        for stack in fonts.families.values_mut() {
+            stack.push(name.into());
+        }
+    }
 }
 
 /// Name of the egui font for a craft-fonts entry.

@@ -1,0 +1,8 @@
+asset:        Cairo-VF.ttf
+title:        Cairo (variable slant/weight, modern Arabic display face)
+author:       The Cairo Project Authors (Google Fonts)
+source:       https://github.com/google/fonts/tree/main/ofl/cairo
+license:      OFL-1.1
+license-file: assets/fonts/OFL-Cairo.txt
+added:        2026-11-29 by AI agent for the FilmCraft AI Studio fork
+notes:        Unmodified variable TTF, bundled via include_bytes! in the text engine and appended to the egui UI fallback stack in crates/ui-egui/src/theme.rs. Used for Arabic titles and labels.

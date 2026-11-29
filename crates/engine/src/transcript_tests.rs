@@ -129,6 +129,19 @@ fn remove_fillers_pauses_and_create_captions() {
 }
 
 #[test]
+fn caption_track_language_follows_the_transcript() {
+    let (mut s, item, _) = session();
+    let arabic = json!({"language": "ar", "words": [
+        {"text": "مرحبا", "start": 0, "end": Tick::from_seconds_f64(1.0).0},
+        {"text": "بالعالم", "start": Tick::from_seconds_f64(1.1).0, "end": Tick::from_seconds_f64(2.0).0},
+    ]});
+    s.execute("transcript.set", json!({"item": item.0, "transcript": arabic})).unwrap();
+    s.execute("transcript.createCaptions", json!({"maxChars": 32})).unwrap();
+    let track = &s.active_sequence().unwrap().caption_tracks[0];
+    assert_eq!(track.language, "ar", "Arabic speech must produce an Arabic-tagged caption track");
+}
+
+#[test]
 fn set_delete_and_models() {
     let (mut s, item, _) = session();
     let t = json!({"language": "en", "words": [

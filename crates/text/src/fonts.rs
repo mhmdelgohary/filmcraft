@@ -23,6 +23,13 @@ pub static INTER_BOLD: &[u8] = include_bytes!("../../../assets/fonts/Inter-Bold.
 pub static INTER_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/Inter-Italic.ttf");
 pub static JETBRAINS_MONO_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 pub static NOTO_SERIF_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/NotoSerif-Regular.ttf");
+/// Bundled Arabic face (SIL OFL 1.1). Embedded so captions and titles render identically on every
+/// machine, including headless exports with no system Arabic font installed.
+pub static NOTO_SANS_ARABIC: &[u8] = include_bytes!("../../../assets/fonts/NotoSansArabic-VF.ttf");
+/// Modern Arabic text faces (SIL OFL 1.1): Cairo for headings, Tajawal for body copy.
+pub static CAIRO_VF: &[u8] = include_bytes!("../../../assets/fonts/Cairo-VF.ttf");
+pub static TAJAWAL_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Tajawal-Regular.ttf");
+pub static TAJAWAL_BOLD: &[u8] = include_bytes!("../../../assets/fonts/Tajawal-Bold.ttf");
 
 /// A font from the optional craft-fonts build input (empty unless built with `CRAFT_FONTS_DIR`; see
 /// `build.rs` and storytold/craft-fonts `docs/integration.md`).
@@ -382,7 +389,19 @@ fn db() -> &'static RwLock<Db> {
         };
         let fallback = Arc::new(Face { id: 0, info, bytes: OnceLock::new(), shaper: OnceLock::new() });
         let mut db = Db { faces: Vec::new(), fallback, scanned: false };
-        for b in [INTER_REGULAR, INTER_MEDIUM, INTER_SEMIBOLD, INTER_BOLD, INTER_ITALIC, JETBRAINS_MONO_REGULAR, NOTO_SERIF_REGULAR] {
+        for b in [
+            INTER_REGULAR,
+            INTER_MEDIUM,
+            INTER_SEMIBOLD,
+            INTER_BOLD,
+            INTER_ITALIC,
+            JETBRAINS_MONO_REGULAR,
+            NOTO_SERIF_REGULAR,
+            NOTO_SANS_ARABIC,
+            CAIRO_VF,
+            TAJAWAL_REGULAR,
+            TAJAWAL_BOLD,
+        ] {
             for n in read_faces_bytes(b) {
                 push(&mut db, info_from(n, FaceData::Static(b), "bundled"));
             }

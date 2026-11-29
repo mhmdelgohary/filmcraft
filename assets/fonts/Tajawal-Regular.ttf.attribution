@@ -1,0 +1,8 @@
+asset:        Tajawal-Regular.ttf
+title:        Tajawal Regular (modern Arabic body face)
+author:       The Tajawal Project Authors (Google Fonts)
+source:       https://github.com/google/fonts/tree/main/ofl/tajawal
+license:      OFL-1.1
+license-file: assets/fonts/OFL-Tajawal.txt
+added:        2026-11-29 by AI agent for the FilmCraft AI Studio fork
+notes:        Unmodified TTF, bundled via include_bytes! in the text engine and appended to the egui UI fallback stack in crates/ui-egui/src/theme.rs. Used for Arabic captions and body text.

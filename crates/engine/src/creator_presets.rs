@@ -1,0 +1,212 @@
+//! One-click creator presets used by the «مبدع» panel. These are thin wrappers over existing
+//! engine commands, grouped into a single undo step — no second command engine.
+//!
+//! Commands: `effects.voicePolish` (speech enhance → denoise → de-esser → compressor) and
+//! `effects.audioFxPreset` (`podcast`, `clean`, `warm`, `radio`).
+
+use serde_json::{Value, json};
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use filmcraft_project::{ClipId, Transcript, Word};
+use filmcraft_time::Tick;
+
+use crate::commands::{CommandSpec, NamedKeys, always, f64_p, has_seq, str_p};
+use crate::{EngineError, Result, Session};
+
+type Run = fn(&mut Session, &Value) -> Result<Value>;
+type Enabled = fn(&Session) -> std::result::Result<(), String>;
+
+fn spec(id: &'static str, label: &'static str, params: &'static str, enabled: Enabled, run: Run) -> CommandSpec {
+    CommandSpec { id, label, menu: &[], shortcut: None, params, enabled, run, journal: true, named: NamedKeys::CLIPS }
+}
+
+fn query_spec(id: &'static str, label: &'static str, params: &'static str, run: Run) -> CommandSpec {
+    CommandSpec { id, label, menu: &[], shortcut: None, params, enabled: always, run, journal: false, named: NamedKeys::NONE }
+}
+
+fn selected_or_named(s: &Session, p: &Value) -> Vec<ClipId> {
+    crate::commands::clips_p(s, p)
+}
+
+fn apply_chain(s: &mut Session, clips: &[ClipId], effects: &[&str]) -> Result<Value> {
+    if clips.is_empty() {
+        return Err(EngineError::Other("select audio clips on the timeline first".into()));
+    }
+    let targets: Vec<Value> = clips.iter().map(|c| json!(c.0)).collect();
+    let applied = s.edit_group("Creator Audio Preset", |session| {
+        for effect in effects {
+            session.execute("effects.apply", json!({"clips": targets, "effect": effect}))?;
+        }
+        Ok(effects.len())
+    })?;
+    Ok(json!({"clips": clips.len(), "applied": applied}))
+}
+
+fn voice_polish(s: &mut Session, p: &Value) -> Result<Value> {
+    apply_chain(s, &selected_or_named(s, p), &["speech_enhance", "denoise", "deesser", "single_band_compressor"])
+}
+
+fn audio_fx_preset(s: &mut Session, p: &Value) -> Result<Value> {
+    let preset = str_p(p, "preset").unwrap_or("clean");
+    let effects: &[&str] = match preset {
+        "podcast" => &["speech_enhance", "denoise", "single_band_compressor", "parametric_eq"],
+        "warm" => &["simple_eq", "tube_compressor", "studio_reverb"],
+        "radio" => &["speech_enhance", "single_band_compressor", "hard_limiter"],
+        _ => &["denoise", "dehummer", "speech_enhance"],
+    };
+    apply_chain(s, &selected_or_named(s, p), effects)
+}
+
+/// Replace substrings in every caption of the active sequence in one undo step. This is the
+/// deterministic fix for names the recogniser keeps getting wrong (e.g. شايمة → شيماء).
+fn apply_caption_corrections(s: &mut Session, p: &Value) -> Result<Value> {
+    let Some(pairs) = p.get("pairs").and_then(Value::as_array) else {
+        return Err(crate::EngineError::Other("need `pairs`: [{\"from\": str, \"to\": str}]".into()));
+    };
+    let list: Vec<(String, String)> = pairs
+        .iter()
+        .filter_map(|v| {
+            let from = v.get("from")?.as_str()?.to_string();
+            let to = v.get("to")?.as_str().unwrap_or("").to_string();
+            (!from.is_empty()).then_some((from, to))
+        })
+        .collect();
+    let replaced = s.edit_sequence("Caption Corrections", |q, _, _| {
+        let mut count = 0usize;
+        for track in &mut q.caption_tracks {
+            for caption in &mut track.captions {
+                for (from, to) in &list {
+                    if caption.text.contains(from) {
+                        caption.text = caption.text.replace(from, to);
+                        count += 1;
+                    }
+                }
+            }
+        }
+        Ok(count)
+    })?;
+    Ok(json!({"replaced": replaced, "pairs": list.len()}))
+}
+
+/// Every distinct word in the active sequence's captions, most frequent first. The Creator panel
+/// uses this to review what the recogniser produced before deciding what to correct.
+fn list_caption_words(s: &mut Session, _: &Value) -> Result<Value> {
+    let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for track in &seq.caption_tracks {
+        for caption in &track.captions {
+            for raw in caption.text.split_whitespace() {
+                let word = raw.trim_matches(|c: char| !c.is_alphanumeric());
+                if !word.is_empty() {
+                    *counts.entry(word.to_string()).or_default() += 1;
+                }
+            }
+        }
+    }
+    let mut out: Vec<Value> = counts.into_iter().map(|(word, count)| json!({"word": word, "count": count})).collect();
+    out.sort_by(|a, b| {
+        let ca = b["count"].as_u64().unwrap_or(0);
+        let cb = a["count"].as_u64().unwrap_or(0);
+        ca.cmp(&cb).then_with(|| a["word"].as_str().cmp(&b["word"].as_str()))
+    });
+    Ok(json!(out))
+}
+
+/// Turn ready-made captions into word-level timings: each caption's duration is split between its
+/// words in proportion to their length. The result is a normal `Transcript`, so the existing Text
+/// panel, `transcript.inspect` and text-based editing work on captions the user brought in.
+fn align_caption_words(s: &mut Session, p: &Value) -> Result<Value> {
+    let (item, language, words) = {
+        let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
+        let tid = crate::captions::track_param(s, p).ok_or_else(|| EngineError::Other("no caption track to align".into()))?;
+        let track = seq.caption_track(tid).ok_or_else(|| EngineError::Other("no such caption track".into()))?;
+        let item = p
+            .get("item")
+            .and_then(Value::as_u64)
+            .map(filmcraft_project::ItemId)
+            .or(s.state.source_item)
+            .or_else(|| seq.audio_tracks.iter().find_map(|t| t.items.first().map(|c| c.item)))
+            .ok_or_else(|| EngineError::Other("no target item — select a clip or pass `item`".into()))?;
+        let mut words = Vec::new();
+        for caption in &track.captions {
+            let parts: Vec<String> =
+                caption.text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string()).filter(|w| !w.is_empty()).collect();
+            let total: usize = parts.iter().map(|w| w.chars().count()).sum();
+            if total == 0 {
+                continue;
+            }
+            let span = (caption.end().0 - caption.start.0).max(0) as f64;
+            let mut used = 0usize;
+            for part in parts {
+                let from = caption.start.0 + ((span * used as f64 / total as f64) as i64);
+                used += part.chars().count();
+                let to = caption.start.0 + ((span * used as f64 / total as f64) as i64).max(1);
+                let mut word = Word::new(part, Tick(from), Tick(to));
+                word.confidence = 0.7; // proportional estimate, not acoustic recognition
+                words.push(word);
+            }
+        }
+        (item, track.language.clone(), words)
+    };
+    let count = words.len();
+    s.edit("Align Captions", move |pr, _| {
+        let mut transcript = Transcript { language, source: "caption-align".into(), ..Default::default() };
+        transcript.words = words;
+        transcript.normalize();
+        pr.transcripts.insert(item, Arc::new(transcript));
+        Ok(())
+    })?;
+    Ok(json!({"item": item.0, "words": count}))
+}
+
+/// Apply the built-in Motion effect to the selected video clips and animate `scale` across the
+/// clip (100 → 115 % by default). Two keyframes via existing commands, folded into one undo step.
+fn zoom_motion(s: &mut Session, p: &Value) -> Result<Value> {
+    let clips = selected_or_named(s, p);
+    if clips.is_empty() {
+        return Err(EngineError::Other("select video clips on the timeline first".into()));
+    }
+    let amount = f64_p(p, "amount").unwrap_or(115.0).clamp(100.0, 300.0);
+    let reverse = p.get("reverse").and_then(Value::as_bool).unwrap_or(false);
+    let spans: Vec<(u64, i64, i64)> = {
+        let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
+        clips
+            .iter()
+            .filter_map(|clip| {
+                let item = seq.find_item(*clip).map(|(_, item)| item.clone())?;
+                Some((clip.0, item.start.0, item.duration.0))
+            })
+            .collect()
+    };
+    if spans.is_empty() {
+        return Err(EngineError::Other("none of the selected clips is on the active timeline".into()));
+    }
+    let count = s.edit_group("Creator Zoom Motion", |session| {
+        for (clip, start, duration) in &spans {
+            session.execute("effects.apply", json!({"clips": [*clip], "effect": "motion"}))?;
+            let (first, last) = if reverse { (amount, 100.0) } else { (100.0, amount) };
+            session
+                .execute("effects.setParam", json!({"clip": clip, "effect": "motion", "param": "scale", "value": first, "time": start, "keyframe": true}))?;
+            session.execute(
+                "effects.setParam",
+                json!({"clip": clip, "effect": "motion", "param": "scale", "value": last, "time": start + duration, "keyframe": true}),
+            )?;
+        }
+        Ok(spans.len())
+    })?;
+    Ok(json!({"clips": count, "amount": amount, "reverse": reverse}))
+}
+
+pub fn commands() -> Vec<CommandSpec> {
+    vec![
+        spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
+        spec("effects.audioFxPreset", "Audio FX Preset", r#"{"preset":"podcast|clean|warm|radio"?,"clips":[id]?}"#, has_seq, audio_fx_preset),
+        spec("effects.audioFxPresets", "List Audio FX Presets", "{}", always, |_, _| Ok(json!(["podcast", "clean", "warm", "radio"]))),
+        spec("captions.applyCorrections", "Apply Caption Corrections", r#"{"pairs":[{"from":str,"to":str}]}"#, has_seq, apply_caption_corrections),
+        query_spec("captions.listWords", "List Caption Words", "{}", list_caption_words),
+        spec("captions.alignWords", "Align Ready Captions to Words", r#"{"item":id?,"track":id|"C1"?}"#, has_seq, align_caption_words),
+        spec("creator.zoomMotion", "Creator Zoom Motion", r#"{"clips":[id]?,"amount":100..300=115,"reverse":bool?}"#, has_seq, zoom_motion),
+    ]
+}

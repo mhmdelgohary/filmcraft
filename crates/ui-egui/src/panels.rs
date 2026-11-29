@@ -6,6 +6,7 @@ pub mod caption_export;
 pub mod clip_dialogs;
 pub mod clip_mismatch;
 pub mod color_dialogs;
+pub mod creator;
 pub mod dialogs;
 pub mod effect_controls;
 pub mod effects;
@@ -170,6 +171,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, p: PanelKind, rect: Rect)
         PanelKind::Script => script::show(app, ui, rect),
         PanelKind::EssentialSound => essential_sound::show(app, ui, rect),
         PanelKind::TextToSpeech => tts::show(app, ui, rect),
+        PanelKind::Creator => creator::show(app, ui, rect),
         PanelKind::ProjectNotes => notes::show(app, ui, rect),
         other => crate::dock::placeholder(ui, rect, &app.tokens, &tlf!("{panel} — coming in a later milestone", panel = crate::i18n::t(other.title()))),
     }

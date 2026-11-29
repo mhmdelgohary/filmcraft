@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use filmcraft_edit as edit;
 use filmcraft_edit::transcript::{self as tx, CaptionRules, SeqWord};
-use filmcraft_project::{CaptionFormat, CaptionTrack, ClipId, ItemId, ItemKind, Project, TrackId, Transcript};
+use filmcraft_project::{CaptionFormat, CaptionTrack, ClipId, ItemId, ItemKind, Project, Speaker, TrackId, Transcript, Word};
 use filmcraft_speech::{Options, SpeechError, Transcriber};
 use filmcraft_time::{TICKS_PER_SECOND, Tick, TimeRange};
 
@@ -419,10 +419,16 @@ fn create_captions(s: &mut Session, p: &Value) -> Result<Value> {
     let blocks = tx::caption_blocks(&words, &rules, s.sequence_rate());
     let format = str_p(p, "format").and_then(CaptionFormat::from_name).unwrap_or_default();
     let name = str_p(p, "name").unwrap_or("Transcript").to_string();
+    // The caption track must carry the language of the transcript it came from (e.g. `ar`): the
+    // SRT/VTT export and downstream consumers read this tag, and `CaptionTrack::new` defaults to
+    // `en` regardless of what was actually recognised.
+    let language =
+        words.first().and_then(|w| s.project.transcripts.get(&w.item)).map(|t| t.language.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into());
     let n = blocks.len();
     let tid = s.edit_sequence("Create Captions", |q, ctx, st| {
         let tid = TrackId(ctx.alloc());
         let mut t = CaptionTrack::new(tid, name, format);
+        t.language = language;
         t.captions = tx::blocks_to_captions(&blocks, ctx);
         q.caption_tracks.insert(0, t);
         st.caption_selection.clear();
@@ -463,13 +469,131 @@ fn download_model(_: &mut Session, p: &Value) -> Result<Value> {
     }
 }
 
+// ---------- Optional cloud transcription (Deepgram) ----------
+
+const DEEPGRAM_SERVICE: &str = "filmcraft";
+
+fn deepgram_entry() -> std::result::Result<keyring::Entry, String> {
+    keyring::Entry::new(DEEPGRAM_SERVICE, "deepgram_api_key").map_err(|e| format!("OS secure store: {e}"))
+}
+
+fn set_deepgram_key(_: &mut Session, p: &Value) -> Result<Value> {
+    let key = str_p(p, "apiKey").ok_or_else(|| bad("transcript.setDeepgramKey", "need `apiKey`"))?;
+    let entry = deepgram_entry().map_err(EngineError::Other)?;
+    if key.is_empty() {
+        let _ = entry.delete_credential();
+        return Ok(json!({"saved": false}));
+    }
+    entry.set_password(key).map_err(|e| EngineError::Other(format!("OS secure store: {e}")))?;
+    Ok(json!({"saved": true}))
+}
+
+/// 16 kHz mono f32 -> 16-bit PCM WAV, the format Deepgram accepts without transcoding.
+fn wav_bytes(samples: &[f32]) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&16_000u32.to_le_bytes());
+    out.extend_from_slice(&32_000u32.to_le_bytes()); // byte rate
+    out.extend_from_slice(&2u16.to_le_bytes()); // block align
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        let sample = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    out
+}
+
+fn deepgram_transcribe(s: &mut Session, p: &Value) -> Result<Value> {
+    let items = targets(s, p);
+    if items.is_empty() {
+        return Err(bad("transcript.deepgram", "nothing to transcribe (pass `items` or select clips)"));
+    }
+    let key = match str_p(p, "apiKey") {
+        Some(k) if !k.is_empty() => k.to_string(),
+        _ => deepgram_entry().and_then(|e| e.get_password().map_err(|err| err.to_string())).map_err(EngineError::Other)?,
+    };
+    if key.is_empty() {
+        return Err(EngineError::Other("no Deepgram API key saved — paste one in the Creator panel".into()));
+    }
+    let language = str_p(p, "language").filter(|l| !l.is_empty()).unwrap_or("ar");
+    let model = str_p(p, "model").unwrap_or("nova-2");
+    let mut done: Vec<(ItemId, Transcript)> = Vec::new();
+    let mut skipped = Vec::new();
+    for item in items {
+        let Some(audio) = item_audio(s, item) else {
+            skipped.push(item.0);
+            continue;
+        };
+        let url = format!("https://api.deepgram.com/v1/listen?model={model}&language={language}&punctuate=true&diarize=true&smart_format=true");
+        let response = ureq::post(&url)
+            .header("Authorization", &format!("Token {key}"))
+            .header("Content-Type", "audio/wav")
+            .send(&wav_bytes(&audio))
+            .map_err(|e| EngineError::Other(format!("Deepgram request failed: {e}")))?;
+        let body: Value = serde_json::from_str(&response.into_body().read_to_string().map_err(|e| EngineError::Other(format!("Deepgram response: {e}")))?)
+            .map_err(|e| EngineError::Other(format!("Deepgram JSON: {e}")))?;
+        let Some(alternatives) = body["results"]["channels"][0]["alternatives"].as_array() else {
+            skipped.push(item.0);
+            continue;
+        };
+        let Some(words) = alternatives.first().and_then(|a| a["words"].as_array()) else {
+            skipped.push(item.0);
+            continue;
+        };
+        let mut transcript = Transcript { language: language.to_string(), source: format!("deepgram-{model}"), ..Default::default() };
+        for w in words {
+            let text = w["word"].as_str().unwrap_or_default();
+            if text.is_empty() {
+                continue;
+            }
+            let start_seconds = w["start"].as_f64().unwrap_or(0.0);
+            let end_seconds = w["end"].as_f64().unwrap_or(start_seconds + 0.5);
+            let start = Tick::from_seconds_f64(start_seconds);
+            let end = Tick::from_seconds_f64(end_seconds);
+            let mut word = Word::new(text, start, end);
+            word.confidence = w["confidence"].as_f64().unwrap_or(1.0) as f32;
+            if let Some(sp) = w["speaker"].as_u64() {
+                word.speaker = Some(sp as u32);
+                while transcript.speakers.len() <= sp as usize {
+                    transcript.speakers.push(Speaker { name: format!("Speaker {}", transcript.speakers.len() + 1) });
+                }
+            }
+            transcript.words.push(word);
+        }
+        transcript.normalize();
+        done.push((item, transcript));
+    }
+    if done.is_empty() {
+        return Err(EngineError::Other("Deepgram returned no words for the selected clips".into()));
+    }
+    let report: Vec<Value> = done
+        .iter()
+        .map(|(i, t)| json!({"item": i.0, "words": t.words.len(), "speakers": t.speakers.len(), "language": t.language, "source": t.source}))
+        .collect();
+    s.edit("Deepgram Transcribe", move |pr, _| {
+        for (i, t) in done {
+            pr.transcripts.insert(i, Arc::new(t));
+        }
+        Ok(())
+    })?;
+    Ok(json!({"items": report, "skipped": skipped}))
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec(
             "transcript.generate",
             "Transcribe…",
             &["Sequence", "Transcript"],
-            r#"{"items":[id]?,"model":"whisper-base"?,"language":"en|auto"?,"diarize":bool?,"maxSpeakers":n?}"#,
+            r#"{"items":[id]?,"model":"whisper-base"?,"language":"auto|<language code, e.g. ar, en>"?,"diarize":bool?,"maxSpeakers":n?}"#,
             can_transcribe,
             generate,
             true,
@@ -517,6 +641,28 @@ pub fn commands() -> Vec<CommandSpec> {
             r#"{"maxChars":n?,"lines":1|2?,"minSeconds":f?,"maxSeconds":f?,"gapFrames":n?,"format":str?,"name":str?}"#,
             has_transcript,
             create_captions,
+            true,
+        ),
+        spec("transcript.setDeepgramKey", "Save Deepgram API Key", &[], r#"{"apiKey":str}"#, always, set_deepgram_key, false),
+        spec(
+            "transcript.deepgramKeyStatus",
+            "Deepgram Key Status",
+            &[],
+            "{}",
+            always,
+            |_, _| {
+                let detail = deepgram_entry().and_then(|e| e.get_password().map_err(|err| err.to_string()));
+                Ok(json!({"stored": detail.as_ref().map(|k| !k.is_empty()).unwrap_or(false), "detail": match detail { Ok(_) => "ok".into(), Err(e) => e }}))
+            },
+            false,
+        ),
+        spec(
+            "transcript.deepgram",
+            "Transcribe with Deepgram (opt-in cloud)",
+            &[],
+            r#"{"items":[id]?,"language":"ar"?,"model":"nova-2"?,"apiKey":str?}"#,
+            always,
+            deepgram_transcribe,
             true,
         ),
     ]

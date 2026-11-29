@@ -47,6 +47,9 @@ chrono = { workspace = true }
 craft-docpath = { workspace = true }
 web-time = "1"
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+# Optional cloud transcription (Deepgram) and its credential in the OS secure store.
+ureq = "3"
+keyring = { version = "3", features = ["windows-native"] }
 
 [dev-dependencies]
 filmcraft-testkit = { workspace = true }
