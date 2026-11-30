@@ -307,6 +307,62 @@ fn curved_text(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"characters": made, "arc": arc, "radius": radius}))
 }
 
+/// A lightweight 3D-looking title: several offset darker text layers behind a bright front layer.
+/// It is not a real 3D renderer — it is an extruded-stack effect built from existing text layers.
+fn title_3d(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = str_p(p, "text").filter(|t| !t.is_empty()).ok_or_else(|| EngineError::Other("need `text`".into()))?;
+    let seconds = f64_p(p, "seconds").unwrap_or(4.0);
+    let size = f64_p(p, "size").unwrap_or(96.0);
+    let depth = p.get("depth").and_then(Value::as_u64).unwrap_or(6).clamp(1, 20) as usize;
+    let (w, h) = s.active_sequence().map(|q| (q.settings.width as f64, q.settings.height as f64)).ok_or(EngineError::NoSequence)?;
+    let made = s.edit_group("3D Title", |session| {
+        let mut made = 0usize;
+        for i in 0..depth {
+            let offset = i as f64 * 2.0;
+            let created = session
+                .execute("graphics.newText", json!({"text": text, "size": size, "seconds": seconds, "position": [w / 2.0 + offset, h / 2.0 + offset]}))?;
+            let colour = if i + 1 == depth { "#ffffffff" } else { "#202028ff" };
+            session.execute("graphics.set", json!({"clip": created["clip"], "layer": created["layer"], "props": {"fill_color": colour, "align": "center"}}))?;
+            made += 1;
+        }
+        Ok(made)
+    })?;
+    Ok(json!({"layers": made, "depth": depth}))
+}
+
+/// A simple carousel: place media items back-to-back on a new video track and give each one a
+/// gentle zoom. Built entirely from existing timeline/graphics commands in one undo step.
+fn carousel(s: &mut Session, p: &Value) -> Result<Value> {
+    let seconds = f64_p(p, "seconds").unwrap_or(3.0);
+    let items: Vec<u64> = p.get("items").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_else(|| {
+        s.project
+            .items
+            .iter()
+            .filter(|(id, item)| matches!(item.kind, filmcraft_project::ItemKind::Media(_)) && s.project.source_size(**id).is_some())
+            .take(8)
+            .map(|(id, _)| id.0)
+            .collect()
+    });
+    if items.is_empty() {
+        return Err(EngineError::Other("no media items to build a carousel".into()));
+    }
+    let result = s.edit_group("Carousel", |session| {
+        let placed = session.execute("timeline.place", json!({"items": items, "track": "new", "time": 0, "audio": false}))?;
+        let clips: Vec<u64> = placed["clips"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        let wanted = Tick::from_seconds_f64(seconds).0;
+        for clip in &clips {
+            let duration = session.active_sequence().and_then(|q| q.find_item(ClipId(*clip))).map(|(_, item)| item.duration.0).unwrap_or(wanted);
+            let delta = wanted - duration;
+            if delta != 0 {
+                session.execute("timeline.trim", json!({"clip": clip, "edge": "out", "mode": "regular", "delta": delta}))?;
+            }
+            session.execute("creator.zoomMotion", json!({"clips": [*clip], "amount": 112.0}))?;
+        }
+        Ok(clips.len())
+    })?;
+    Ok(json!({"items": items.len(), "clips": result}))
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
@@ -321,5 +377,7 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("creator.addSticker", "Add Sticker", r#"{"text":str,"seconds":f64=3}"#, has_seq, add_sticker),
         spec("creator.addShape", "Add Frame Sketch", r#"{"shape":"rectangle|ellipse"?,"seconds":f64=3}"#, has_seq, add_shape),
         spec("creator.curvedText", "Curved Text", r#"{"text":str,"radius":f64=260,"arc":f64=120,"size":f64=72,"seconds":f64=4}"#, has_seq, curved_text),
+        spec("creator.title3D", "3D Title", r#"{"text":str,"depth":n=6,"size":f64=96,"seconds":f64=4}"#, has_seq, title_3d),
+        spec("creator.carousel", "Carousel", r#"{"items":[id]?,"seconds":f64=3}"#, has_seq, carousel),
     ]
 }

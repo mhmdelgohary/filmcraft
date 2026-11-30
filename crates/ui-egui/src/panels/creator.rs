@@ -22,6 +22,7 @@ const KEY_ID: &str = "creator.apikey";
 const CORRECTIONS_ID: &str = "creator.corrections";
 const ASSISTANT_ID: &str = "creator.assistant_request";
 const CURVED_TEXT_ID: &str = "creator.curved_text";
+const TITLE3D_ID: &str = "creator.title3d";
 const REVIEW_ID: &str = "creator.review";
 const DEFAULT_CORRECTIONS: &str = "شايمة=شيماء\nشعمة=شيماء\nالتوليب=التوليد\nالتوليق=التوليد\nدونتهم=دونهم";
 
@@ -41,6 +42,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let curved_id = egui::Id::unique(CURVED_TEXT_ID);
     let mut curved_text = ui.data(|d| d.get_temp::<String>(curved_id).unwrap_or_else(|| "مرحبا".into()));
     let mut curved_radius = ui.data(|d| d.get_temp::<f32>(curved_id.with("radius")).unwrap_or(260.0));
+    let title3d_id = egui::Id::unique(TITLE3D_ID);
+    let mut title3d_text = ui.data(|d| d.get_temp::<String>(title3d_id).unwrap_or_else(|| "عنوان".into()));
     let review_id = egui::Id::unique(REVIEW_ID);
     let mut review = ui.data(|d| d.get_temp::<String>(review_id).unwrap_or_default());
 
@@ -314,6 +317,29 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             }
         });
 
+        ui.collapsing("عنوان 3D / كاروسيل", |ui| {
+            ui.label(RichText::new("عنوان 3D: طبقات نص متراكبة (تأثير بصري مش محرك 3D حقيقي)").color(t.text_dim).small());
+            ui.add(egui::TextEdit::singleline(&mut title3d_text).desired_width(f32::INFINITY).hint_text("عنوان"));
+            let r = ui.button("تطبيق عنوان 3D");
+            app.auto.add_response("creator.apply3D", &r, "تطبيق عنوان 3D");
+            if r.clicked() {
+                match app.session.execute("creator.title3D", json!({"text": title3d_text.clone()})) {
+                    Ok(result) => set_status(ui, status_id, &format!("تم إنشاء {} طبقة", result["layers"])),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("كاروسيل: يرتب أول 8 ملفات وسائط على مسار جديد مع زووم لكل مقطع").color(t.text_dim).small());
+            let r = ui.button("إنشاء كاروسيل");
+            app.auto.add_response("creator.applyCarousel", &r, "إنشاء كاروسيل");
+            if r.clicked() {
+                match app.session.execute("creator.carousel", json!({})) {
+                    Ok(result) => set_status(ui, status_id, &format!("كاروسيل: {} مقطع", result["clips"])),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+        });
+
         ui.collapsing("أيقونات وإيموشن / رسم على الإطار", |ui| {
             ui.label(RichText::new("اضغط أيقونة لإضافتها فوق الفيديو عند رأس الزمن (3 ثوانٍ)").color(t.text_dim).small());
             ui.horizontal_wrapped(|ui| {
@@ -443,6 +469,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         });
 
         ui.data_mut(|d| {
+            d.insert_temp(title3d_id, title3d_text);
             d.insert_temp(curved_id.with("radius"), curved_radius);
             d.insert_temp(curved_id, curved_text);
             d.insert_temp(assistant_id, assistant_request);
