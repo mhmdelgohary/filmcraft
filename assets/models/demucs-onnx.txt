@@ -1,0 +1,5 @@
+Demucs ONNX source-separation model, downloaded on demand (not bundled).
+Source: https://huggingface.co/jackjiangxinfa/demucs-onnx
+License: Apache-2.0 (model card)
+SHA-256: 0cf9f378b3a736efacafe09b8c07aafbb3109568c274ffb7b963b540aa1978d2
+Size: 304 MB. Runs locally on CPU via ONNX Runtime; no audio is sent to any cloud service.

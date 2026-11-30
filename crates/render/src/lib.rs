@@ -32,6 +32,7 @@ pub mod preview;
 pub mod remix;
 pub mod scene;
 pub mod segmentation;
+pub mod source_sep;
 mod stretch;
 pub mod track;
 pub mod transitions;

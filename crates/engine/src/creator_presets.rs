@@ -364,6 +364,61 @@ fn carousel(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"items": items.len(), "clips": result}))
 }
 
+const DEMUCS_SHA256: &str = "0cf9f378b3a736efacafe09b8c07aafbb3109568c274ffb7b963b540aa1978d2";
+
+/// Download the Apache-2.0 Demucs ONNX weights on demand (304 MB), verified before writing.
+fn download_separation_model(_: &mut Session, _: &Value) -> Result<Value> {
+    let root = crate::autosave::default_data_dir().ok_or_else(|| EngineError::Other("no user data directory".into()))?;
+    let dir = root.join("models").join("demucs-onnx");
+    std::fs::create_dir_all(&dir).map_err(|e| EngineError::Other(format!("cannot create model dir: {e}")))?;
+    let path = dir.join("model.onnx");
+    let response = ureq::get("https://huggingface.co/jackjiangxinfa/demucs-onnx/resolve/main/model.onnx")
+        .call()
+        .map_err(|e| EngineError::Other(format!("download failed: {e}")))?;
+    let bytes = response.into_body().read_to_vec().map_err(|e| EngineError::Other(format!("download read failed: {e}")))?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    if !digest.eq_ignore_ascii_case(DEMUCS_SHA256) {
+        return Err(EngineError::Other(format!("checksum mismatch: got {digest}, expected {DEMUCS_SHA256}")));
+    }
+    std::fs::write(&path, &bytes).map_err(|e| EngineError::Other(format!("cannot write model: {e}")))?;
+    Ok(json!({"id": "demucs-onnx", "path": path.to_string_lossy().to_string(), "bytes": bytes.len(), "sha256": digest}))
+}
+
+/// Split a media item into vocals and accompaniment WAV files, locally.
+fn voice_split(s: &mut Session, p: &Value) -> Result<Value> {
+    if !filmcraft_render::source_sep::available() {
+        return Err(EngineError::Other("separation model not installed — run `creator.downloadSeparationModel` first".into()));
+    }
+    let item = p
+        .get("item")
+        .and_then(Value::as_u64)
+        .map(filmcraft_project::ItemId)
+        .or(s.state.project_selection.first().copied())
+        .ok_or_else(|| EngineError::Other("select a media item or pass `item`".into()))?;
+    let source = s.source(item).ok_or_else(|| EngineError::Other("no media source".into()))?;
+    if !source.info().has_audio() {
+        return Err(EngineError::Other("the item has no audio".into()));
+    }
+    let duration = source.info().duration.to_units_floor(48_000).max(0) as usize;
+    let buffer = source.audio(0, duration, 48_000).map_err(|e| EngineError::Other(format!("audio decode failed: {e}")))?;
+    let mut stereo = vec![0.0f32; duration * 2];
+    let left = buffer.channels.first().map(Vec::as_slice).unwrap_or(&[]);
+    let right = buffer.channels.get(1).map(Vec::as_slice).unwrap_or(left);
+    for i in 0..duration {
+        stereo[i * 2] = *left.get(i).unwrap_or(&0.0);
+        stereo[i * 2 + 1] = *right.get(i).unwrap_or(&0.0);
+    }
+    let (vocals, accompaniment) = filmcraft_render::source_sep::split_vocals(&stereo).ok_or_else(|| EngineError::Other("source separation failed".into()))?;
+    let dir = p.get("dir").and_then(Value::as_str).unwrap_or(".");
+    let vocals_path = std::path::Path::new(dir).join("vocals.wav");
+    let accompaniment_path = std::path::Path::new(dir).join("accompaniment.wav");
+    filmcraft_render::source_sep::write_wav(&vocals_path, &vocals).map_err(|e| EngineError::Other(format!("cannot write vocals: {e}")))?;
+    filmcraft_render::source_sep::write_wav(&accompaniment_path, &accompaniment).map_err(|e| EngineError::Other(format!("cannot write accompaniment: {e}")))?;
+    Ok(
+        json!({"item": item.0, "vocals": vocals_path.to_string_lossy().to_string(), "accompaniment": accompaniment_path.to_string_lossy().to_string(), "frames": duration}),
+    )
+}
+
 /// Add a small ellipse mask on the selected clip and track it forward. FilmCraft already has a
 /// real feature-point tracker (`masks.track`); this is a one-click entry point for it.
 fn smart_tracker(s: &mut Session, p: &Value) -> Result<Value> {
@@ -443,5 +498,7 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("creator.downloadSegmentationModel", "Download Person Model", "{}", always, download_human_model),
         spec("creator.useSegmentationModel", "Select Segmentation Model", r#"{"model":"u2netp|human"}"#, always, use_segmentation_model),
         spec("creator.smartTracker", "Smart Tracker", r#"{"clips":[id]?}"#, has_seq, smart_tracker),
+        spec("creator.downloadSeparationModel", "Download Separation Model", "{}", always, download_separation_model),
+        spec("creator.voiceSplit", "Voice Split", r#"{"item":id?,"dir":str?}"#, always, voice_split),
     ]
 }

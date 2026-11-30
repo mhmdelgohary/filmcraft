@@ -399,6 +399,31 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             });
         });
 
+        ui.collapsing("فصل الأصوات", |ui| {
+            ui.label(RichText::new("نموذج Demucs محلي 304 MB — يُنزَّل عند الطلب. لا يُرسل أي صوت للإنترنت.").color(t.text_dim).small());
+            let installed = app.session.execute("assistant.models", json!({})).is_ok() && filmcraft_render::source_sep::available();
+            if installed {
+                ui.label(RichText::new("✅ النموذج جاهز").color(Color32::from_rgb(40, 150, 110)).small());
+            }
+            let r = ui.button("تنزيل نموذج فصل الأصوات");
+            app.auto.add_response("creator.downloadSeparation", &r, "تنزيل نموذج فصل الأصوات");
+            if r.clicked() {
+                match app.session.execute("creator.downloadSeparationModel", json!({})) {
+                    Ok(result) => set_status(ui, status_id, &format!("تم تنزيل {} MB", result["bytes"].as_u64().unwrap_or(0) / 1_000_000)),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+            let r = ui.button("فصل الصوت عن الموسيقى");
+            app.auto.add_response("creator.voiceSplit", &r, "فصل الصوت عن الموسيقى");
+            if r.clicked() {
+                let dir = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into()) + "/Downloads";
+                match app.session.execute("creator.voiceSplit", json!({"dir": dir})) {
+                    Ok(result) => set_status(ui, status_id, &format!("تم: {} / {}", result["vocals"], result["accompaniment"])),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+        });
+
         ui.collapsing("بحث ويب / تنزيل وسائط", |ui| {
             ui.label(RichText::new("بحث في وسائط المشاع الإبداعي (Openverse) — لا شيء يُرسل إلا بعد ضغط زر البحث").color(t.text_dim).small());
             ui.add(egui::TextEdit::singleline(&mut web_query).desired_width(f32::INFINITY).hint_text("ابحث عن صورة أو صوت"));
