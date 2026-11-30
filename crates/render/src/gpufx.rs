@@ -183,6 +183,11 @@ pub enum FxOp {
         invert: bool,
         mask_only: bool,
     },
+    /// Local U2Netp segmentation; CPU only (no GPU shader).
+    BackgroundRemove {
+        threshold: f32,
+        feather: f32,
+    },
     Vignette {
         amount: f32,
         midpoint: f32,
@@ -545,6 +550,13 @@ impl FxOp {
                 use crate::vfx::{bv, fv};
                 FxOp::AlphaAdjust { opacity: fv(e, "opacity", cx) / 100.0, ignore: bv(e, "ignore"), invert: bv(e, "invert"), mask_only: bv(e, "mask_only") }
             }
+            "background_remove" => {
+                use crate::vfx::fv;
+                FxOp::BackgroundRemove {
+                    threshold: (fv(e, "threshold", cx) / 100.0).clamp(0.05, 0.95),
+                    feather: (fv(e, "feather", cx) / 100.0).clamp(0.0, 0.4),
+                }
+            }
             "vignette" => {
                 use crate::vfx::{cv, fv};
                 let amt = fv(e, "amount", cx) / 100.0;
@@ -674,6 +686,7 @@ impl FxOp {
     pub fn gpu_ok(&self) -> bool {
         let fin = |v: &[f32]| v.iter().all(|x| x.is_finite());
         match self {
+            FxOp::BackgroundRemove { .. } => false,
             FxOp::BrightnessContrast { br, co } => fin(&[*br, *co]),
             FxOp::ProcAmp { br, co, hue, sat } => fin(&[*br, *co, *hue, *sat]),
             FxOp::Tint { black, white, amount } => fin(black) && fin(white) && amount.is_finite(),
@@ -1003,6 +1016,9 @@ impl FxOp {
                         p.copy_from_slice(&[c[0] * a, c[1] * a, c[2] * a, a]);
                     }
                 });
+            }
+            FxOp::BackgroundRemove { threshold, feather } => {
+                crate::segmentation::remove_background(img, *threshold, *feather);
             }
             FxOp::Vignette { amount, midpoint, roundness, feather, target } => {
                 let (amt, mid, round, feather, target) = (*amount, *midpoint, *roundness, *feather, *target);

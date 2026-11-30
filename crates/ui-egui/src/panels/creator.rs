@@ -211,6 +211,18 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             "creator.projectTidy",
             json!({}),
         );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.removeBackground",
+            Color32::from_rgb(40, 110, 180),
+            Icon::EyeOff,
+            "إزالة الخلفية",
+            "نموذج محلي U2Netp (4.5 MB) — اختر مقطع فيديو ثم اضغط",
+            "creator.removeBackground",
+            json!({"threshold": 50.0, "feather": 5.0}),
+        );
 
         ui.add_space(8.0);
         let status = ui.data(|d| d.get_temp::<String>(status_id).unwrap_or_default());

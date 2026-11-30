@@ -363,6 +363,13 @@ fn carousel(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"items": items.len(), "clips": result}))
 }
 
+/// Apply the local segmentation effect to the selected video clips.
+fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
+    let threshold = f64_p(p, "threshold").unwrap_or(50.0);
+    let feather = f64_p(p, "feather").unwrap_or(5.0);
+    s.execute("effects.apply", json!({"effect": "background_remove", "threshold": threshold, "feather": feather}))
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
@@ -379,5 +386,6 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("creator.curvedText", "Curved Text", r#"{"text":str,"radius":f64=260,"arc":f64=120,"size":f64=72,"seconds":f64=4}"#, has_seq, curved_text),
         spec("creator.title3D", "3D Title", r#"{"text":str,"depth":n=6,"size":f64=96,"seconds":f64=4}"#, has_seq, title_3d),
         spec("creator.carousel", "Carousel", r#"{"items":[id]?,"seconds":f64=3}"#, has_seq, carousel),
+        spec("creator.removeBackground", "Remove Background", r#"{"clips":[id]?,"threshold":f64=50,"feather":f64=5}"#, has_seq, remove_background),
     ]
 }

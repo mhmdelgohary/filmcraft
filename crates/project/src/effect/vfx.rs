@@ -464,6 +464,7 @@ pub(super) fn defs() -> Vec<EffectDef> {
             KEYING,
             vec![pct("opacity", "Opacity", 100.0), b("ignore", "Ignore Alpha", false), b("invert", "Invert Alpha", false), b("mask_only", "Mask Only", false)],
         ),
+        video("background_remove", "Background Remove", KEYING, vec![pct("threshold", "Threshold", 50.0), pct("feather", "Feather", 5.0)]),
         video(
             "logo_cutout",
             "Logo Cutout",

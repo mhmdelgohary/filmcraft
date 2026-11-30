@@ -1,0 +1,9 @@
+asset:        u2netp.onnx
+title:        U2Netp salient-object segmentation model (ONNX)
+author:       U^2-Net authors; ONNX conversion by Heliosoph
+source:       https://huggingface.co/Heliosoph/u2net-onnx
+license:      Apache-2.0
+license-file: assets/models/LICENSE-u2netp.txt
+sha256:       309c8469258dda742793dce0ebea8e6dd393174f89934733eccc8b14c76f4ddd8
+added:        2026-11-30 by AI agent for the FilmCraft AI Studio fork
+notes:        Unmodified ONNX weights, bundled for the local background-removal effect in crates/render/src/segmentation.rs. Runs on CPU through tract-onnx; no network access at runtime.

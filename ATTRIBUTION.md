@@ -35,6 +35,7 @@ iconography, images or other Adobe assets; open licences only; every asset attri
 | `assets/fonts/Cairo-VF.ttf` | The Cairo Project Authors (Google Fonts) | https://github.com/google/fonts/tree/main/ofl/cairo | OFL-1.1 (`assets/fonts/OFL-Cairo.txt`) |
 | `assets/fonts/Tajawal-Regular.ttf` | The Tajawal Project Authors (Google Fonts) | https://github.com/google/fonts/tree/main/ofl/tajawal | OFL-1.1 (`assets/fonts/OFL-Tajawal.txt`) |
 | `assets/fonts/Tajawal-Bold.ttf` | The Tajawal Project Authors (Google Fonts) | https://github.com/google/fonts/tree/main/ofl/tajawal | OFL-1.1 (`assets/fonts/OFL-Tajawal.txt`) |
+| `assets/models/u2netp.onnx` | U^2-Net authors; ONNX conversion by Heliosoph | https://huggingface.co/Heliosoph/u2net-onnx | Apache-2.0 (`assets/models/LICENSE-u2netp.txt`) |
 | `docs/images/filmcraft-hero.png` | FilmCraft contributors | Original work: FilmCraft screenshot; NASA Apollo 11 film and TV footage (images.nasa.gov; US Government work, public domain; NASA does not endorse this project), subtitles from the NASA Apollo 11 air-to-ground transcript (public domain), CC0 Chopin (Musopen) | MIT OR Apache-2.0; footage and transcript public domain |
 | `docs/images/filmcraft-color.png` | FilmCraft contributors | Original work: FilmCraft screenshot; frames from Charade (1963, public domain) | MIT OR Apache-2.0; film frames public domain |
 | `docs/images/filmcraft-keyframes.png` | FilmCraft contributors | Original work: FilmCraft screenshot; frames from Night of the Living Dead (1968, public domain) | MIT OR Apache-2.0; film frames public domain |
