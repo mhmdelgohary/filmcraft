@@ -23,7 +23,7 @@ rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # Local CPU segmentation for the background-removal effect (no runtime download).
-tract-onnx = "0.21"
+ort = { version = "2.0.0-rc.15", features = ["download-binaries"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

@@ -5,6 +5,7 @@
 //! `effects.audioFxPreset` (`podcast`, `clean`, `warm`, `radio`).
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -370,6 +371,36 @@ fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
     s.execute("effects.apply", json!({"effect": "background_remove", "threshold": threshold, "feather": feather}))
 }
 
+const HUMAN_MODEL_URL: &str = "https://huggingface.co/jellybox/u2net-human-seg/resolve/main/u2net-human-seg_320.onnx";
+const HUMAN_MODEL_SHA256: &str = "01eb6a29a5c4d8edb30b56adad9bb3a2a0535338e480724a213e0acfd2d1c73c";
+
+/// Download the person-specific segmentation model on demand. The app binary stays small: the
+/// 168 MB weights live in the user data directory and are verified before they are written.
+fn download_human_model(_: &mut Session, _: &Value) -> Result<Value> {
+    let root = crate::autosave::default_data_dir().ok_or_else(|| EngineError::Other("no user data directory".into()))?;
+    let dir = root.join("models").join("u2net-human-seg");
+    std::fs::create_dir_all(&dir).map_err(|e| EngineError::Other(format!("cannot create model dir: {e}")))?;
+    let path = dir.join("u2net-human-seg_320.onnx");
+    let response = ureq::get(HUMAN_MODEL_URL).call().map_err(|e| EngineError::Other(format!("download failed: {e}")))?;
+    let bytes = response.into_body().read_to_vec().map_err(|e| EngineError::Other(format!("download read failed: {e}")))?;
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    if !digest.eq_ignore_ascii_case(HUMAN_MODEL_SHA256) {
+        return Err(EngineError::Other(format!("checksum mismatch: got {digest}, expected {HUMAN_MODEL_SHA256}")));
+    }
+    std::fs::write(&path, &bytes).map_err(|e| EngineError::Other(format!("cannot write model: {e}")))?;
+    Ok(json!({"id": "u2net-human-seg", "path": path.to_string_lossy().to_string(), "bytes": bytes.len(), "sha256": digest}))
+}
+
+/// Select the model used by future renders. Must run before the first frame.
+fn use_segmentation_model(_: &mut Session, p: &Value) -> Result<Value> {
+    let kind = str_p(p, "model").unwrap_or("u2netp");
+    if kind != "u2netp" && kind != "human" {
+        return Err(EngineError::Other("model must be `u2netp` or `human`".into()));
+    }
+    filmcraft_render::segmentation::use_model(kind);
+    Ok(json!({"model": filmcraft_render::segmentation::model_kind()}))
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
@@ -387,5 +418,7 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("creator.title3D", "3D Title", r#"{"text":str,"depth":n=6,"size":f64=96,"seconds":f64=4}"#, has_seq, title_3d),
         spec("creator.carousel", "Carousel", r#"{"items":[id]?,"seconds":f64=3}"#, has_seq, carousel),
         spec("creator.removeBackground", "Remove Background", r#"{"clips":[id]?,"threshold":f64=50,"feather":f64=5}"#, has_seq, remove_background),
+        spec("creator.downloadSegmentationModel", "Download Person Model", "{}", always, download_human_model),
+        spec("creator.useSegmentationModel", "Select Segmentation Model", r#"{"model":"u2netp|human"}"#, always, use_segmentation_model),
     ]
 }

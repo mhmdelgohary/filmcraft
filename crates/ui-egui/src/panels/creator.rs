@@ -382,6 +382,34 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             });
         });
 
+        ui.collapsing("قص الشخص (نموذج أدق)", |ui| {
+            ui.label(RichText::new("نموذج人物 مخصص 168 MB — يُنزَّل عند الطلب في مجلد بياناتك، مش جوّه البرنامج").color(t.text_dim).small());
+            let r = ui.button("تنزيل نموذج الشخص");
+            app.auto.add_response("creator.downloadHumanModel", &r, "تنزيل نموذج الشخص");
+            if r.clicked() {
+                match app.session.execute("creator.downloadSegmentationModel", json!({})) {
+                    Ok(result) => set_status(ui, status_id, &format!("تم تنزيل {} MB", result["bytes"].as_u64().unwrap_or(0) / 1_000_000)),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+            ui.horizontal(|ui| {
+                let r = ui.button("استخدام نموذج الشخص");
+                app.auto.add_response("creator.useHumanModel", &r, "استخدام نموذج الشخص");
+                if r.clicked() {
+                    match app.session.execute("creator.useSegmentationModel", json!({"model": "human"})) {
+                        Ok(_) => set_status(ui, status_id, "تم تفعيل نموذج قص الشخص"),
+                        Err(e) => set_status(ui, status_id, &e.to_string()),
+                    }
+                }
+                let r = ui.button("الخفيف");
+                app.auto.add_response("creator.useLightModel", &r, "العودة للنموذج الخفيف");
+                if r.clicked() {
+                    let _ = app.session.execute("creator.useSegmentationModel", json!({"model": "u2netp"}));
+                    set_status(ui, status_id, "تم تفعيل النموذج الخفيف");
+                }
+            });
+        });
+
         ui.collapsing("Safe Zones", |ui| {
             let enabled_id = safe_zones_id();
             let platform_id = safe_zones_platform_id();
