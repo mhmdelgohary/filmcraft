@@ -23,6 +23,7 @@ const CORRECTIONS_ID: &str = "creator.corrections";
 const ASSISTANT_ID: &str = "creator.assistant_request";
 const CURVED_TEXT_ID: &str = "creator.curved_text";
 const TITLE3D_ID: &str = "creator.title3d";
+const WEB_QUERY_ID: &str = "creator.web_query";
 const REVIEW_ID: &str = "creator.review";
 const DEFAULT_CORRECTIONS: &str = "شايمة=شيماء\nشعمة=شيماء\nالتوليب=التوليد\nالتوليق=التوليد\nدونتهم=دونهم";
 
@@ -44,6 +45,10 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let mut curved_radius = ui.data(|d| d.get_temp::<f32>(curved_id.with("radius")).unwrap_or(260.0));
     let title3d_id = egui::Id::unique(TITLE3D_ID);
     let mut title3d_text = ui.data(|d| d.get_temp::<String>(title3d_id).unwrap_or_else(|| "عنوان".into()));
+    let web_query_id = egui::Id::unique(WEB_QUERY_ID);
+    let mut web_query = ui.data(|d| d.get_temp::<String>(web_query_id).unwrap_or_default());
+    let web_results_id = egui::Id::unique("creator.web_results");
+    let mut web_results = ui.data(|d| d.get_temp::<String>(web_results_id).unwrap_or_default());
     let review_id = egui::Id::unique(REVIEW_ID);
     let mut review = ui.data(|d| d.get_temp::<String>(review_id).unwrap_or_default());
 
@@ -223,6 +228,18 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             "creator.removeBackground",
             json!({"threshold": 50.0, "feather": 5.0}),
         );
+        icon_button(
+            app,
+            ui,
+            status_id,
+            "creator.smartTracker",
+            Color32::from_rgb(150, 60, 180),
+            Icon::TrackMaskFwd,
+            "تتبع ذكي",
+            "اختر مقطعًا — قناع في المنتصف يتتبع الحركة تلقائيًا",
+            "creator.smartTracker",
+            json!({}),
+        );
 
         ui.add_space(8.0);
         let status = ui.data(|d| d.get_temp::<String>(status_id).unwrap_or_default());
@@ -382,6 +399,47 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             });
         });
 
+        ui.collapsing("بحث ويب / تنزيل وسائط", |ui| {
+            ui.label(RichText::new("بحث في وسائط المشاع الإبداعي (Openverse) — لا شيء يُرسل إلا بعد ضغط زر البحث").color(t.text_dim).small());
+            ui.add(egui::TextEdit::singleline(&mut web_query).desired_width(f32::INFINITY).hint_text("ابحث عن صورة أو صوت"));
+            let r = ui.button("بحث (موافقة صريحة)");
+            app.auto.add_response("creator.webSearch", &r, "بحث ويب");
+            if r.clicked() {
+                match app.session.execute("media.webSearch", json!({"query": web_query.clone(), "consent": true})) {
+                    Ok(result) => {
+                        web_results = result.to_string();
+                        set_status(ui, status_id, &format!("{} نتيجة", result["count"]));
+                    }
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&web_results)
+                && let Some(items) = value["results"].as_array()
+            {
+                for item in items.iter().take(8) {
+                    let title = item["title"].as_str().unwrap_or("بدون عنوان");
+                    let licence = item["license"].as_str().unwrap_or("");
+                    ui.label(RichText::new(format!("{title} · {licence}")).small());
+                    let r = ui.button("تنزيل");
+                    app.auto.add_response(&format!("creator.download.{}", item["id"].as_str().unwrap_or("")), &r, title);
+                    if r.clicked() {
+                        let directory = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+                        let path = format!("{directory}/Downloads/{}.bin", item["id"].as_str().unwrap_or("media"));
+                        let params = json!({
+                            "url": item["url"],
+                            "path": path,
+                            "attribution": item["attribution"],
+                            "consent": true,
+                        });
+                        match app.session.execute("media.webDownload", params) {
+                            Ok(_) => set_status(ui, status_id, "تم التنزيل وتسجيل الإسناد في ملاحظات المشروع"),
+                            Err(e) => set_status(ui, status_id, &e.to_string()),
+                        }
+                    }
+                }
+            }
+        });
+
         ui.collapsing("قص الشخص (نموذج أدق)", |ui| {
             ui.label(RichText::new("نموذج人物 مخصص 168 MB — يُنزَّل عند الطلب في مجلد بياناتك، مش جوّه البرنامج").color(t.text_dim).small());
             let r = ui.button("تنزيل نموذج الشخص");
@@ -509,6 +567,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         });
 
         ui.data_mut(|d| {
+            d.insert_temp(web_results_id, web_results);
+            d.insert_temp(web_query_id, web_query);
             d.insert_temp(title3d_id, title3d_text);
             d.insert_temp(curved_id.with("radius"), curved_radius);
             d.insert_temp(curved_id, curved_text);

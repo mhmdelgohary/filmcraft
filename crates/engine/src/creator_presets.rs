@@ -364,6 +364,28 @@ fn carousel(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"items": items.len(), "clips": result}))
 }
 
+/// Add a small ellipse mask on the selected clip and track it forward. FilmCraft already has a
+/// real feature-point tracker (`masks.track`); this is a one-click entry point for it.
+fn smart_tracker(s: &mut Session, p: &Value) -> Result<Value> {
+    let clips = selected_or_named(s, p);
+    let clip = *clips.first().ok_or_else(|| EngineError::Other("select a video clip on the timeline first".into()))?;
+    let (w, h, time) = {
+        let seq = s.active_sequence().ok_or(EngineError::NoSequence)?;
+        let (_, item) = seq.find_item(clip).ok_or_else(|| EngineError::Other("clip not on the timeline".into()))?;
+        (seq.settings.width as f64, seq.settings.height as f64, item.start.0)
+    };
+    let added = s.execute("effects.apply", json!({"clips": [clip.0], "effect": "opacity"}))?;
+    let index = added["applied"][0]["index"].as_u64().unwrap_or(0);
+    let mask = s.execute(
+        "masks.add",
+        json!({"clip": clip.0, "effect": index, "shape": "ellipse", "center": [w / 2.0, h / 2.0], "size": [w * 0.16, h * 0.16], "time": time}),
+    )?;
+    let mask_index = mask["mask"].as_u64().unwrap_or(0);
+    let tracked =
+        s.execute("masks.track", json!({"clip": clip.0, "effect": index, "mask": mask_index, "direction": "forward", "method": "positionScaleRotation"}))?;
+    Ok(json!({"clip": clip.0, "mask": mask_index, "tracking": tracked}))
+}
+
 /// Apply the local segmentation effect to the selected video clips.
 fn remove_background(s: &mut Session, p: &Value) -> Result<Value> {
     let threshold = f64_p(p, "threshold").unwrap_or(50.0);
@@ -420,5 +442,6 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("creator.removeBackground", "Remove Background", r#"{"clips":[id]?,"threshold":f64=50,"feather":f64=5}"#, has_seq, remove_background),
         spec("creator.downloadSegmentationModel", "Download Person Model", "{}", always, download_human_model),
         spec("creator.useSegmentationModel", "Select Segmentation Model", r#"{"model":"u2netp|human"}"#, always, use_segmentation_model),
+        spec("creator.smartTracker", "Smart Tracker", r#"{"clips":[id]?}"#, has_seq, smart_tracker),
     ]
 }
