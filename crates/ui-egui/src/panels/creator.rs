@@ -296,6 +296,36 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             }
         });
 
+        ui.collapsing("أيقونات وإيموشن / رسم على الإطار", |ui| {
+            ui.label(RichText::new("اضغط أيقونة لإضافتها فوق الفيديو عند رأس الزمن (3 ثوانٍ)").color(t.text_dim).small());
+            ui.horizontal_wrapped(|ui| {
+                for (i, emoji) in ["⭐", "❤️", "🔥", "👍", "✅", "🎬", "😊", "🚀", "💡", "🎯", "😍", "👏", "🎉", "💯", "✨", "📌"].iter().enumerate()
+                {
+                    let r = ui.button(*emoji);
+                    app.auto.add_response(&format!("creator.emoji.{i}"), &r, emoji);
+                    if r.clicked() {
+                        match app.session.execute("creator.addSticker", json!({"text": emoji, "seconds": 3.0})) {
+                            Ok(_) => set_status(ui, status_id, &format!("أُضيف {emoji}")),
+                            Err(e) => set_status(ui, status_id, &e.to_string()),
+                        }
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                for (shape, label) in [("rectangle", "مستطيل"), ("ellipse", "دائرة")] {
+                    let r = ui.button(label);
+                    app.auto.add_response(&format!("creator.shape.{shape}"), &r, label);
+                    if r.clicked() {
+                        match app.session.execute("creator.addShape", json!({"shape": shape, "seconds": 3.0})) {
+                            Ok(_) => set_status(ui, status_id, &format!("أُضيف {label}")),
+                            Err(e) => set_status(ui, status_id, &e.to_string()),
+                        }
+                    }
+                }
+            });
+        });
+
         ui.collapsing("Safe Zones", |ui| {
             let enabled_id = safe_zones_id();
             let platform_id = safe_zones_platform_id();

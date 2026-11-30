@@ -260,6 +260,21 @@ fn project_tidy(s: &mut Session, _: &Value) -> Result<Value> {
     Ok(removed)
 }
 
+/// Insert an emoji/sticker as a graphic text clip at the playhead. Uses the existing graphics
+/// command, so it inherits its undo step, timing and render path.
+fn add_sticker(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = str_p(p, "text").ok_or_else(|| EngineError::Other("need `text`".into()))?;
+    let seconds = f64_p(p, "seconds").unwrap_or(3.0);
+    s.execute("graphics.newText", json!({"text": text, "size": 120, "seconds": seconds}))
+}
+
+/// Add a simple rectangle/ellipse overlay at the playhead — a lightweight "frame sketch".
+fn add_shape(s: &mut Session, p: &Value) -> Result<Value> {
+    let shape = str_p(p, "shape").unwrap_or("rectangle");
+    let seconds = f64_p(p, "seconds").unwrap_or(3.0);
+    s.execute("graphics.newShape", json!({"shape": shape, "size": [400, 200], "seconds": seconds}))
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
@@ -271,5 +286,7 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("creator.zoomMotion", "Creator Zoom Motion", r#"{"clips":[id]?,"amount":100..300=115,"reverse":bool?}"#, has_seq, zoom_motion),
         spec("creator.podcastStudio", "Podcast Studio", r#"{"language":"ar"?,"model":"whisper-small"?}"#, has_seq, podcast_studio),
         spec("creator.projectTidy", "Project Tidy", "{}", always, project_tidy),
+        spec("creator.addSticker", "Add Sticker", r#"{"text":str,"seconds":f64=3}"#, has_seq, add_sticker),
+        spec("creator.addShape", "Add Frame Sketch", r#"{"shape":"rectangle|ellipse"?,"seconds":f64=3}"#, has_seq, add_shape),
     ]
 }
