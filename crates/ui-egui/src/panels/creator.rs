@@ -21,6 +21,7 @@ const MODEL_ID: &str = "creator.model";
 const KEY_ID: &str = "creator.apikey";
 const CORRECTIONS_ID: &str = "creator.corrections";
 const ASSISTANT_ID: &str = "creator.assistant_request";
+const CURVED_TEXT_ID: &str = "creator.curved_text";
 const REVIEW_ID: &str = "creator.review";
 const DEFAULT_CORRECTIONS: &str = "شايمة=شيماء\nشعمة=شيماء\nالتوليب=التوليد\nالتوليق=التوليد\nدونتهم=دونهم";
 
@@ -37,6 +38,9 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
     let mut corrections = ui.data(|d| d.get_temp::<String>(corrections_id).unwrap_or_else(|| DEFAULT_CORRECTIONS.into()));
     let assistant_id = egui::Id::unique(ASSISTANT_ID);
     let mut assistant_request = ui.data(|d| d.get_temp::<String>(assistant_id).unwrap_or_default());
+    let curved_id = egui::Id::unique(CURVED_TEXT_ID);
+    let mut curved_text = ui.data(|d| d.get_temp::<String>(curved_id).unwrap_or_else(|| "مرحبا".into()));
+    let mut curved_radius = ui.data(|d| d.get_temp::<f32>(curved_id.with("radius")).unwrap_or(260.0));
     let review_id = egui::Id::unique(REVIEW_ID);
     let mut review = ui.data(|d| d.get_temp::<String>(review_id).unwrap_or_default());
 
@@ -296,6 +300,20 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
             }
         });
 
+        ui.collapsing("نص على مسار (Curved Text)", |ui| {
+            ui.label(RichText::new("اكتب كلمة قصيرة — كل حرف هيبقى طبقة على قوس منحنى").color(t.text_dim).small());
+            ui.add(egui::TextEdit::singleline(&mut curved_text).desired_width(f32::INFINITY).hint_text("مرحبا"));
+            ui.add(egui::Slider::new(&mut curved_radius, 120.0..=480.0).text("نصف القطر"));
+            let r = ui.button("تطبيق النص المنحني");
+            app.auto.add_response("creator.applyCurvedText", &r, "تطبيق النص المنحني");
+            if r.clicked() {
+                match app.session.execute("creator.curvedText", json!({"text": curved_text.clone(), "radius": curved_radius as f64})) {
+                    Ok(result) => set_status(ui, status_id, &format!("تم إنشاء {} حرفًا على القوس", result["characters"])),
+                    Err(e) => set_status(ui, status_id, &e.to_string()),
+                }
+            }
+        });
+
         ui.collapsing("أيقونات وإيموشن / رسم على الإطار", |ui| {
             ui.label(RichText::new("اضغط أيقونة لإضافتها فوق الفيديو عند رأس الزمن (3 ثوانٍ)").color(t.text_dim).small());
             ui.horizontal_wrapped(|ui| {
@@ -425,6 +443,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect) {
         });
 
         ui.data_mut(|d| {
+            d.insert_temp(curved_id.with("radius"), curved_radius);
+            d.insert_temp(curved_id, curved_text);
             d.insert_temp(assistant_id, assistant_request);
             d.insert_temp(review_id, review);
             d.insert_temp(corrections_id, corrections);

@@ -275,6 +275,38 @@ fn add_shape(s: &mut Session, p: &Value) -> Result<Value> {
     s.execute("graphics.newShape", json!({"shape": shape, "size": [400, 200], "seconds": seconds}))
 }
 
+/// Lay the characters of a short string along an arc using existing graphic text layers. Each
+/// character is one layer with a position and rotation; the whole result is one undo step.
+fn curved_text(s: &mut Session, p: &Value) -> Result<Value> {
+    let text = str_p(p, "text").filter(|t| !t.is_empty()).ok_or_else(|| EngineError::Other("need `text`".into()))?;
+    let seconds = f64_p(p, "seconds").unwrap_or(4.0);
+    let radius = f64_p(p, "radius").unwrap_or(260.0).max(40.0);
+    let arc = f64_p(p, "arc").unwrap_or(120.0).clamp(10.0, 300.0);
+    let size = f64_p(p, "size").unwrap_or(72.0).clamp(16.0, 300.0);
+    let (frame_w, frame_h) = s.active_sequence().map(|q| (q.settings.width as f64, q.settings.height as f64)).ok_or(EngineError::NoSequence)?;
+    let characters: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if characters.is_empty() {
+        return Err(EngineError::Other("the text has no characters".into()));
+    }
+    let centre_x = frame_w / 2.0;
+    let centre_y = frame_h / 2.0 + radius * 0.45;
+    let count = characters.len();
+    let made = s.edit_group("Curved Text", |session| {
+        let mut made = 0usize;
+        for (index, ch) in characters.iter().enumerate() {
+            let theta = if count == 1 { 0.0 } else { -arc / 2.0 + arc * index as f64 / (count - 1) as f64 };
+            let radians = theta.to_radians();
+            let x = centre_x + radius * radians.sin();
+            let y = centre_y - radius * radians.cos();
+            let created = session.execute("graphics.newText", json!({"text": ch.to_string(), "size": size, "seconds": seconds, "position": [x, y]}))?;
+            session.execute("graphics.set", json!({"clip": created["clip"], "layer": created["layer"], "props": {"rotation": theta, "align": "center"}}))?;
+            made += 1;
+        }
+        Ok(made)
+    })?;
+    Ok(json!({"characters": made, "arc": arc, "radius": radius}))
+}
+
 pub fn commands() -> Vec<CommandSpec> {
     vec![
         spec("effects.voicePolish", "Voice Polish", r#"{"clips":[id]?}"#, has_seq, voice_polish),
@@ -288,5 +320,6 @@ pub fn commands() -> Vec<CommandSpec> {
         spec("creator.projectTidy", "Project Tidy", "{}", always, project_tidy),
         spec("creator.addSticker", "Add Sticker", r#"{"text":str,"seconds":f64=3}"#, has_seq, add_sticker),
         spec("creator.addShape", "Add Frame Sketch", r#"{"shape":"rectangle|ellipse"?,"seconds":f64=3}"#, has_seq, add_shape),
+        spec("creator.curvedText", "Curved Text", r#"{"text":str,"radius":f64=260,"arc":f64=120,"size":f64=72,"seconds":f64=4}"#, has_seq, curved_text),
     ]
 }
